@@ -139,12 +139,10 @@ export default function TeknisiWorkshopPage() {
   // Form Lapor Kerusakan Tambahan (UC-08)
   const [targetOrderId, setTargetOrderId] = useState('');
   const [namaKomponen, setNamaKomponen] = useState('');
-  const [kategoriTindakan, setKategoriTindakan] = useState(
-    'Perbaikan Bodi Tambahan / Las Plastik'
-  );
+  const [kategoriTindakan, setKategoriTindakan] = useState('');
   const [kronologi, setKronologi] = useState('');
   const [estimasiBiaya, setEstimasiBiaya] = useState('');
-  const [tambahanWaktu, setTambahanWaktu] = useState('+45 Menit');
+  const [tambahanWaktu, setTambahanWaktu] = useState('');
   const [fotoPreview, setFotoPreview] = useState('');
   const [submittingDamage, setSubmittingDamage] = useState(false);
 
@@ -1191,6 +1189,7 @@ export default function TeknisiWorkshopPage() {
                         type="text"
                         value={kategoriTindakan}
                         onChange={(e) => setKategoriTindakan(e.target.value)}
+                        placeholder="Perbaikan Bodi Tambahan / Las Plastik"
                         className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
