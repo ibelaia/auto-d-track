@@ -1241,7 +1241,7 @@ export default function TeknisiWorkshopPage() {
                         type="text"
                         value={tambahanWaktu}
                         onChange={(e) => setTambahanWaktu(e.target.value)}
-                        placeholder="+45 Menit"
+                        placeholder="Masukkan Estimasi"
                         className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
