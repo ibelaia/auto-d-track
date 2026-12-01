@@ -1215,12 +1215,20 @@ export default function TeknisiWorkshopPage() {
                         Estimasi Biaya Tambahan (Rp) *
                       </label>
                       <input
-                        type="number"
-                        min={1000}
-                        step={5000}
+                        type="text"
+                        inputMode="numeric"
                         value={estimasiBiaya}
-                        onChange={(e) => setEstimasiBiaya(e.target.value)}
-                        placeholder="150000"
+                        onChange={(e) => {
+                          const digitsOnly = e.target.value.replace(/\D/g, '');
+                          if (!digitsOnly) {
+                            setEstimasiBiaya('');
+                            return;
+                          }
+                          setEstimasiBiaya(
+                            Number(digitsOnly).toLocaleString('id-ID')
+                          );
+                        }}
+                        placeholder="1.000"
                         className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
