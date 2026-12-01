@@ -1152,11 +1152,17 @@ export default function TeknisiWorkshopPage() {
                     <select
                       value={targetOrderId}
                       onChange={(e) => setTargetOrderId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white text-slate-900 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                     >
-                      <option value="">-- Pilih Unit Aktif --</option>
+                      <option value="" className="bg-white text-slate-900">
+                        -- Pilih Unit Aktif --
+                      </option>
                       {antrean.map((u) => (
-                        <option key={u.idOrder} value={u.idOrder}>
+                        <option
+                          key={u.idOrder}
+                          value={u.idOrder}
+                          className="bg-white text-slate-900"
+                        >
                           {u.noPolisi} — {u.merk} (SPK: {u.noSPK})
                         </option>
                       ))}
@@ -1173,7 +1179,7 @@ export default function TeknisiWorkshopPage() {
                         value={namaKomponen}
                         onChange={(e) => setNamaKomponen(e.target.value)}
                         placeholder="Contoh: Braket Bumper Depan Kanan Patah"
-                        className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
 
@@ -1185,7 +1191,7 @@ export default function TeknisiWorkshopPage() {
                         type="text"
                         value={kategoriTindakan}
                         onChange={(e) => setKategoriTindakan(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
                   </div>
@@ -1199,7 +1205,7 @@ export default function TeknisiWorkshopPage() {
                       value={kronologi}
                       onChange={(e) => setKronologi(e.target.value)}
                       placeholder="Jelaskan kondisi fisik kerusakan tersembunyi dan urgensi perbaikannya..."
-                      className="w-full p-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-full p-3 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
 
@@ -1215,7 +1221,7 @@ export default function TeknisiWorkshopPage() {
                         value={estimasiBiaya}
                         onChange={(e) => setEstimasiBiaya(e.target.value)}
                         placeholder="150000"
-                        className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
 
@@ -1228,7 +1234,7 @@ export default function TeknisiWorkshopPage() {
                         value={tambahanWaktu}
                         onChange={(e) => setTambahanWaktu(e.target.value)}
                         placeholder="+45 Menit"
-                        className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
                   </div>
