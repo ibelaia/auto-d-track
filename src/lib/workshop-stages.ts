@@ -10,6 +10,11 @@ export interface StageInfo {
   key: StageKey;
   label: string;
   station: string;
+  step: number;
+  kodeStasiun: string;
+  namaStasiun: string;
+  subStasiun: string;
+  kapasitasBay: number;
 }
 
 export interface DamageReport {
@@ -33,12 +38,66 @@ export interface ServiceQueueItem {
 }
 
 export const WORKSHOP_STAGES: StageInfo[] = [
-  { key: "MENUNGGU_ANTRIAN", label: "Menunggu Antrean", station: "Antrean Masuk" },
-  { key: "PEMERIKSAAN_AWAL", label: "Pemeriksaan Awal", station: "Diagnosa" },
-  { key: "PERBAIKAN_MESIN_KAKI", label: "Perbaikan Mesin & Kaki-Kaki", station: "Mesin & Kaki" },
-  { key: "BODY_CAT", label: "Body & Cat", station: "Body Repair" },
-  { key: "QUALITY_CONTROL", label: "Quality Control", station: "QC" },
-  { key: "SIAP_DIAMBIL", label: "Siap Diambil", station: "Selesai" },
+  {
+    key: "MENUNGGU_ANTRIAN",
+    label: "Menunggu Antrean",
+    station: "Antrean Masuk",
+    step: 1,
+    kodeStasiun: "ST-01",
+    namaStasiun: "Menunggu Antrean",
+    subStasiun: "Antrean Masuk",
+    kapasitasBay: 5,
+  },
+  {
+    key: "PEMERIKSAAN_AWAL",
+    label: "Pemeriksaan Awal",
+    station: "Diagnosa",
+    step: 2,
+    kodeStasiun: "ST-02",
+    namaStasiun: "Pemeriksaan Awal",
+    subStasiun: "Diagnosa & Cek",
+    kapasitasBay: 4,
+  },
+  {
+    key: "PERBAIKAN_MESIN_KAKI",
+    label: "Perbaikan Mesin & Kaki-Kaki",
+    station: "Mesin & Kaki",
+    step: 3,
+    kodeStasiun: "ST-03",
+    namaStasiun: "Perbaikan Mesin & Kaki",
+    subStasiun: "Mesin & Kaki-Kaki",
+    kapasitasBay: 6,
+  },
+  {
+    key: "BODY_CAT",
+    label: "Body & Cat",
+    station: "Body Repair",
+    step: 4,
+    kodeStasiun: "ST-04",
+    namaStasiun: "Body & Cat",
+    subStasiun: "Body Repair & Cat",
+    kapasitasBay: 4,
+  },
+  {
+    key: "QUALITY_CONTROL",
+    label: "Quality Control",
+    station: "QC",
+    step: 5,
+    kodeStasiun: "ST-05",
+    namaStasiun: "Quality Control",
+    subStasiun: "Inspeksi Akhir",
+    kapasitasBay: 3,
+  },
+  {
+    key: "SIAP_DIAMBIL",
+    label: "Siap Diambil",
+    station: "Selesai",
+    step: 6,
+    kodeStasiun: "ST-06",
+    namaStasiun: "Siap Diambil",
+    subStasiun: "Serah Terima Unit",
+    kapasitasBay: 5,
+  },
 ];
 
 export function getNextStage(current: StageKey): StageKey | null {
@@ -53,6 +112,11 @@ export function getStageInfo(key: StageKey): StageInfo {
       key: "MENUNGGU_ANTRIAN",
       label: "Menunggu Antrean",
       station: "Antrean Masuk",
+      step: 1,
+      kodeStasiun: "ST-01",
+      namaStasiun: "Menunggu Antrean",
+      subStasiun: "Antrean Masuk",
+      kapasitasBay: 5,
     }
   );
 }
