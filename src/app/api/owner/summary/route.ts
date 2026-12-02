@@ -23,6 +23,7 @@ interface OrderItem {
   kendaraan: {
     noPolisi: string;
     merk: string;
+    warna?: string;
     pelanggan: {
       nama: string;
     };
@@ -54,9 +55,31 @@ interface LaporanItem {
   labaBersih: number | null;
 }
 
+function classifyOrderBucket(
+  statusOrder: string
+): 'menunggu' | 'proses' | 'siap' {
+  const normalized = statusOrder.trim().toLowerCase();
+  if (
+    normalized.includes('siap') ||
+    normalized.includes('selesai') ||
+    normalized.includes('diambil')
+  ) {
+    return 'siap';
+  }
+  if (
+    normalized.includes('menunggu') ||
+    normalized.includes('antre') ||
+    normalized.includes('draft')
+  ) {
+    return 'menunggu';
+  }
+  return 'proses';
+}
+
 export async function GET(request: NextRequest) {
   try {
-    const periodeParam = request.nextUrl.searchParams.get('periode') || 'Bulan Ini (M-T-D)';
+    const periodeParam =
+      request.nextUrl.searchParams.get('periode') || 'Bulan Ini (M-T-D)';
     const isWeekly = periodeParam.toLowerCase().includes('minggu');
     const factor = isWeekly ? 0.27 : 1;
 
@@ -73,6 +96,7 @@ export async function GET(request: NextRequest) {
             orderBy: { waktuUpdate: 'desc' },
           },
         },
+        orderBy: { tanggalMasuk: 'desc' },
       }),
       prisma.laporanOperasional.findMany({
         orderBy: { periode: 'desc' },
@@ -100,11 +124,28 @@ export async function GET(request: NextRequest) {
     const hasRealOrders = orders.length > 0;
     const hasRealLaporan = laporanList.length > 0;
 
-    const rawUnitCount = hasRealOrders ? orders.length : DEFAULT_OWNER_KPI.totalUnit;
-    const totalUnit = isWeekly ? Math.max(1, Math.round(rawUnitCount * factor)) : rawUnitCount;
+    const menungguCount = hasRealOrders
+      ? orders.filter((o) => classifyOrderBucket(o.statusOrder) === 'menunggu')
+          .length
+      : 0;
+    const dalamProsesCount = hasRealOrders
+      ? orders.filter((o) => classifyOrderBucket(o.statusOrder) === 'proses')
+          .length
+      : 0;
+    const siapDiambilCount = hasRealOrders
+      ? orders.filter((o) => classifyOrderBucket(o.statusOrder) === 'siap')
+          .length
+      : 0;
+
+    const rawUnitCount = hasRealOrders
+      ? orders.length
+      : DEFAULT_OWNER_KPI.totalUnit;
+    const totalUnit = isWeekly
+      ? Math.max(1, Math.round(rawUnitCount * factor))
+      : rawUnitCount;
 
     const unitAktif = hasRealOrders
-      ? orders.filter((o: OrderItem) => !o.statusOrder.toLowerCase().includes('selesai')).length
+      ? menungguCount + dalamProsesCount
       : DEFAULT_OWNER_KPI.stallAktif;
 
     const completedWithDates = orders.filter(
@@ -117,17 +158,46 @@ export async function GET(request: NextRequest) {
               completedWithDates.reduce((sum: number, item: OrderItem) => {
                 const start = new Date(item.tanggalMasuk).getTime();
                 const end = new Date(item.targetSelesai as string).getTime();
-                const diffDays = Math.max(0.5, (end - start) / (1000 * 60 * 60 * 24));
+                const diffDays = Math.max(
+                  0.5,
+                  (end - start) / (1000 * 60 * 60 * 24)
+                );
                 return sum + diffDays;
               }, 0) / completedWithDates.length
             ).toFixed(1)
           )
         : DEFAULT_OWNER_KPI.leadTimeHari;
 
-    const totalOmzetOrder = orders.reduce(
-      (acc: number, item: OrderItem) => acc + (item.totalEstimasi || 0),
-      0
+    const allAddOns = orders.flatMap(
+      (o: OrderItem) => o.kerusakanTambahan || []
     );
+    const approvedAddOns = allAddOns.filter((a) => {
+      const val = a.statusApproval.toLowerCase();
+      return val === 'approved' || val === 'acc' || val === 'disetujui';
+    });
+    const rejectedAddOns = allAddOns.filter((a) => {
+      const val = a.statusApproval.toLowerCase();
+      return val === 'rejected' || val === 'ditolak';
+    });
+
+    const totalOmzetOrder = orders.reduce((acc: number, item: OrderItem) => {
+      const baseSpk =
+        typeof item.totalEstimasi === 'number' && item.totalEstimasi > 0
+          ? item.totalEstimasi
+          : (item.panelPerbaikan || []).reduce(
+              (pSum, p) => pSum + (p.biayaEstimasi || 0),
+              0
+            );
+      const approvedAddonForOrder = (item.kerusakanTambahan || [])
+        .filter((a) => {
+          const val = a.statusApproval.toLowerCase();
+          return val === 'approved' || val === 'acc' || val === 'disetujui';
+        })
+        .reduce((aSum, a) => aSum + (a.estimasiBiaya || 0), 0);
+
+      return acc + baseSpk + approvedAddonForOrder;
+    }, 0);
+
     const totalPemasukanLaporan = laporanList.reduce(
       (acc: number, item: LaporanItem) => acc + (item.pemasukan || 0),
       0
@@ -141,57 +211,63 @@ export async function GET(request: NextRequest) {
       totalOmzetOrder > 0
         ? totalOmzetOrder
         : totalPemasukanLaporan > 0
-        ? totalPemasukanLaporan
-        : DEFAULT_OWNER_KPI.omzetBerjalan;
+          ? totalPemasukanLaporan
+          : DEFAULT_OWNER_KPI.omzetBerjalan;
 
     const omzetBerjalan = Math.round(baseOmzet * factor);
     const hppBahanBaku = Math.round(omzetBerjalan * 0.164);
     const biayaJasaTeknisi = Math.round(omzetBerjalan * 0.318);
     const overheadBengkel = Math.round(
-      hasRealLaporan ? totalPengeluaranLaporan * factor : omzetBerjalan * 0.085
+      hasRealLaporan
+        ? totalPengeluaranLaporan * factor
+        : omzetBerjalan * 0.085
     );
 
     const labaBersihBerjalan = hasRealLaporan
       ? Math.round(
           laporanList.reduce(
             (acc: number, item: LaporanItem) =>
-              acc + (item.labaBersih ?? (item.pemasukan || 0) - (item.pengeluaran || 0)),
+              acc +
+              (item.labaBersih ??
+                (item.pemasukan || 0) - (item.pengeluaran || 0)),
             0
           ) * factor
         )
-      : Math.max(0, omzetBerjalan - hppBahanBaku - biayaJasaTeknisi - overheadBengkel);
+      : Math.max(
+          0,
+          omzetBerjalan - hppBahanBaku - biayaJasaTeknisi - overheadBengkel
+        );
 
     const totalStall = DEFAULT_OWNER_KPI.totalStall;
     const stallTerpakai = hasRealOrders
-      ? Math.min(unitAktif, totalStall)
+      ? Math.min(dalamProsesCount || unitAktif, totalStall)
       : DEFAULT_OWNER_KPI.stallAktif;
-    const utilisasiStall = Number(((stallTerpakai / totalStall) * 100).toFixed(1));
-
-    const allAddOns = orders.flatMap((o: OrderItem) => o.kerusakanTambahan || []);
-    const approvedAddOns = allAddOns.filter(
-      (a) =>
-        a.statusApproval.toLowerCase() === 'approved' ||
-        a.statusApproval.toLowerCase() === 'acc'
-    );
-    const rejectedAddOns = allAddOns.filter(
-      (a) =>
-        a.statusApproval.toLowerCase() === 'rejected' ||
-        a.statusApproval.toLowerCase() === 'ditolak'
+    const utilisasiStall = Number(
+      ((stallTerpakai / totalStall) * 100).toFixed(1)
     );
 
     const totalDiajukanAddOn =
       allAddOns.length > 0
-        ? Math.round(allAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) * factor)
+        ? Math.round(
+            allAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) *
+              factor
+          )
         : Math.round(DEFAULT_MONETIZATION.totalDiajukan * factor);
 
     const tambahanNilai =
       approvedAddOns.length > 0
-        ? Math.round(approvedAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) * factor)
+        ? Math.round(
+            approvedAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) *
+              factor
+          )
         : Math.round(DEFAULT_MONETIZATION.disetujuiAcc * factor);
 
     const ditolakNilai =
       rejectedAddOns.length > 0
-        ? Math.round(rejectedAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) * factor)
+        ? Math.round(
+            rejectedAddOns.reduce((sum, a) => sum + (a.estimasiBiaya || 0), 0) *
+              factor
+          )
         : Math.round(DEFAULT_MONETIZATION.ditolakLanjut * factor);
 
     const addPersentase =
@@ -207,11 +283,19 @@ export async function GET(request: NextRequest) {
             ).toLowerCase();
             if (idx === 0 && tahapText.includes('ketok')) return true;
             if (idx === 1 && tahapText.includes('dempul')) return true;
-            if (idx === 2 && (tahapText.includes('oven') || tahapText.includes('cat')))
+            if (
+              idx === 2 &&
+              (tahapText.includes('oven') || tahapText.includes('cat'))
+            ) {
               return true;
+            }
             if (idx === 3 && tahapText.includes('poles')) return true;
-            if (idx === 4 && (tahapText.includes('qc') || tahapText.includes('selesai')))
+            if (
+              idx === 4 &&
+              (tahapText.includes('qc') || tahapText.includes('selesai'))
+            ) {
               return true;
+            }
             return (
               !tahapText.includes('ketok') &&
               !tahapText.includes('dempul') &&
@@ -227,12 +311,14 @@ export async function GET(request: NextRequest) {
           return {
             ...st,
             jumlahUnit: matching.length,
-            statusTipe: matching.length > 0 ? ('aktif' as const) : ('standby' as const),
+            statusTipe:
+              matching.length > 0 ? ('aktif' as const) : ('standby' as const),
             progressPct: Math.min(100, Math.max(15, matching.length * 35 + 15)),
             unitList:
               matching.length > 0
                 ? matching.map(
-                    (m: OrderItem) => `${m.kendaraan.noPolisi} • ${m.kendaraan.merk.split(' ')[0]}`
+                    (m: OrderItem) =>
+                      `${m.kendaraan.noPolisi} • ${m.kendaraan.merk.split(' ')[0]}`
                   )
                 : ['Standby'],
           };
@@ -277,7 +363,10 @@ export async function GET(request: NextRequest) {
     const weeklyRevenue = hasRealOrders
       ? DEFAULT_WEEKLY_REVENUE.map((w, idx) => ({
           ...w,
-          nominal: Math.max(1000000, Math.round(baseOmzet * (idx === 1 ? 0.27 : 0.243))),
+          nominal: Math.max(
+            1000000,
+            Math.round(baseOmzet * (idx === 1 ? 0.27 : 0.243))
+          ),
         }))
       : DEFAULT_WEEKLY_REVENUE;
 
@@ -287,19 +376,32 @@ export async function GET(request: NextRequest) {
           .slice(0, 3)
           .map((o: OrderItem, idx: number) => ({
             idOrder: o.idOrder,
-            noSPK: o.spkDigital?.noSPK || `#AD-WRU-${o.idOrder.slice(0, 6).toUpperCase()}`,
+            noSPK:
+              o.spkDigital?.noSPK ||
+              `#AD-WRU-${o.idOrder.slice(0, 6).toUpperCase()}`,
             unitLabel: o.kendaraan.merk,
             noPolisi: o.kendaraan.noPolisi,
             jenisPekerjaan:
               o.panelPerbaikan && o.panelPerbaikan.length > 0
-                ? o.panelPerbaikan.map((p) => p.jenisTindakan).slice(0, 2).join(' + ')
+                ? o.panelPerbaikan
+                    .map((p) => p.jenisTindakan)
+                    .slice(0, 2)
+                    .join(' + ')
                 : o.statusOrder,
             jalurBayar: idx === 1 ? 'Asuransi Rekanan' : 'Mandiri / Transfer',
             nilaiSPK: o.totalEstimasi || 0,
             statusBayar:
-              idx === 0 ? 'LUNAS 100%' : idx === 1 ? 'KLAIM ACC' : 'DP 50% LUNAS',
+              idx === 0
+                ? 'LUNAS 100%'
+                : idx === 1
+                  ? 'KLAIM ACC'
+                  : 'DP 50% LUNAS',
             badgeTone:
-              idx === 0 ? ('emerald' as const) : idx === 1 ? ('blue' as const) : ('amber' as const),
+              idx === 0
+                ? ('emerald' as const)
+                : idx === 1
+                  ? ('blue' as const)
+                  : ('amber' as const),
           }))
       : DEFAULT_TOP_SPK;
 
@@ -310,14 +412,14 @@ export async function GET(request: NextRequest) {
 
     const foremen: ForemanEvalItem[] = hasRealOrders
       ? (() => {
-          const selesaiCount = orders.filter((o: OrderItem) =>
-            o.statusOrder.toLowerCase().includes('selesai')
-          ).length;
-          const allProgress = orders.flatMap((o: OrderItem) => o.progressServis || []);
+          const allProgress = orders.flatMap(
+            (o: OrderItem) => o.progressServis || []
+          );
           const avgProgress =
             allProgress.length > 0
               ? Math.round(
-                  allProgress.reduce((s, p) => s + (p.persetujuan || 0), 0) / allProgress.length
+                  allProgress.reduce((s, p) => s + (p.persetujuan || 0), 0) /
+                    allProgress.length
                 )
               : 94;
 
@@ -329,7 +431,7 @@ export async function GET(request: NextRequest) {
               ...DEFAULT_FOREMEN[0],
               slaTepatWaktu: `${Math.min(99, Math.max(85, avgProgress))}%`,
               ratingQc: '4.9',
-              unitSelesai: `${shift1Count} Unit (${selesaiCount} Tuntas)`,
+              unitSelesai: `${shift1Count} Unit (${siapDiambilCount} Siap)`,
             },
             {
               ...DEFAULT_FOREMEN[1],
@@ -345,16 +447,25 @@ export async function GET(request: NextRequest) {
       ? (() => {
           const shift1Unit = Math.max(1, Math.ceil(orders.length * 0.63));
           const shift2Unit = Math.max(0, orders.length - shift1Unit);
-          const panelTotal = totalPanelsFromDb > 0 ? totalPanelsFromDb : orders.length * 3;
+          const panelTotal =
+            totalPanelsFromDb > 0 ? totalPanelsFromDb : orders.length * 3;
           const avgPanelPerTech = Math.max(1, Math.round(panelTotal / 5));
 
           return {
             ...DEFAULT_TEAM_PERFORMANCE,
-            rataKomisiPerTeknisi: Math.max(250000, Math.round(biayaJasaTeknisi / 12)),
-            technicians: DEFAULT_TEAM_PERFORMANCE.technicians.map((tech, idx) => ({
-              ...tech,
-              panelSelesai: Math.max(1, avgPanelPerTech + (idx === 0 ? 4 : idx === 3 ? 2 : -1)),
-            })),
+            rataKomisiPerTeknisi: Math.max(
+              250000,
+              Math.round(biayaJasaTeknisi / 12)
+            ),
+            technicians: DEFAULT_TEAM_PERFORMANCE.technicians.map(
+              (tech, idx) => ({
+                ...tech,
+                panelSelesai: Math.max(
+                  1,
+                  avgPanelPerTech + (idx === 0 ? 4 : idx === 3 ? 2 : -1)
+                ),
+              })
+            ),
             shiftComparison: {
               ...DEFAULT_TEAM_PERFORMANCE.shiftComparison,
               totalUnit: orders.length,
@@ -368,33 +479,39 @@ export async function GET(request: NextRequest) {
       : DEFAULT_TEAM_PERFORMANCE;
 
     const ovenUnit = orders.find((o: OrderItem) =>
-      (o.progressServis[0]?.tahap || o.statusOrder).toLowerCase().includes('oven')
+      (o.progressServis[0]?.tahap || o.statusOrder)
+        .toLowerCase()
+        .includes('oven')
     );
-
-    const selesaiTotal = hasRealOrders
-      ? orders.filter((o: OrderItem) => o.statusOrder.toLowerCase().includes('selesai')).length
-      : DEFAULT_UTILIZATION_TELEMETRY.selesaiLebihCepatCount +
-        DEFAULT_UTILIZATION_TELEMETRY.selesaiSesuaiJadwalCount;
 
     const utilizationTelemetry = hasRealOrders
       ? {
           ...DEFAULT_UTILIZATION_TELEMETRY,
-          efisiensiBengkelPersen: Math.min(99.5, Math.max(70, utilisasiStall + 1.7)),
-          ovenSiklusSelesai: Math.max(1, selesaiTotal),
+          efisiensiBengkelPersen: Math.min(
+            99.5,
+            Math.max(70, utilisasiStall + 1.7)
+          ),
+          ovenSiklusSelesai: Math.max(1, siapDiambilCount),
           statusOvenLabel: ovenUnit
             ? `Curing Aktif: ${ovenUnit.kendaraan.merk} (${ovenUnit.kendaraan.noPolisi})`
             : DEFAULT_UTILIZATION_TELEMETRY.statusOvenLabel,
           prediksiAntreanOven: ovenUnit
             ? `Unit ${ovenUnit.kendaraan.merk} (${ovenUnit.kendaraan.noPolisi}) sedang berada di tahap oven. Pastikan unit berikutnya siap di staging pra-oven.`
             : DEFAULT_UTILIZATION_TELEMETRY.prediksiAntreanOven,
-          selesaiLebihCepatCount: Math.max(1, selesaiTotal),
-          selesaiSesuaiJadwalCount: Math.max(0, unitAktif),
-          melewatiSlaCount: Math.max(0, totalUnit - selesaiTotal - unitAktif),
+          selesaiLebihCepatCount: Math.max(1, siapDiambilCount),
+          selesaiSesuaiJadwalCount: Math.max(0, dalamProsesCount),
+          melewatiSlaCount: Math.max(0, menungguCount),
         }
       : DEFAULT_UTILIZATION_TELEMETRY;
 
     return NextResponse.json({
-      source: hasRealOrders || hasRealLaporan ? 'database' : 'initial_baseline',
+      source:
+        hasRealOrders || hasRealLaporan ? 'database' : 'initial_baseline',
+      statusBreakdown: {
+        menungguPengerjaan: menungguCount,
+        dalamPengerjaan: dalamProsesCount,
+        siapDiambil: siapDiambilCount,
+      },
       kpi: {
         ...DEFAULT_OWNER_KPI,
         totalUnit,
@@ -454,6 +571,7 @@ export async function GET(request: NextRequest) {
         noSPK: o.spkDigital?.noSPK || o.idOrder.slice(0, 8).toUpperCase(),
         noPolisi: o.kendaraan.noPolisi,
         merk: o.kendaraan.merk,
+        warna: o.kendaraan.warna || '-',
         pelanggan: o.kendaraan.pelanggan.nama,
         serviceAdvisor: o.spkDigital?.serviceAdvisor || 'Budi Santoso',
         statusOrder: o.statusOrder,

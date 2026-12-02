@@ -1,46 +1,69 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getNextStage, StageKey, updateQueueItem } from "@/lib/workshop-stages";
+import { prisma } from "@/lib/prisma";
+import { WORKSHOP_STAGES } from "@/lib/workshop-stages";
 
-export async function POST(req: NextRequest) {
+interface ProgressBody {
+  idOrder?: string;
+  targetStep?: number;
+  catatanTeknisi?: string;
+}
+
+export async function POST(request: NextRequest) {
   try {
-    const body = await req.json();
-    const id = String(body?.id ?? "");
-    const targetStage = body?.nextStage as StageKey | undefined;
+    const body = (await request.json()) as ProgressBody;
+    const idOrder = (body.idOrder || "").trim();
+    const targetStep = Number(body.targetStep);
+    const catatan = (body.catatanTeknisi || "").trim();
 
-    if (!id) {
-      return NextResponse.json({ ok: false, error: "ID unit wajib diisi" }, { status: 400 });
+    if (!idOrder || Number.isNaN(targetStep)) {
+      return NextResponse.json(
+        { message: "ID order dan tahap tujuan wajib diisi." },
+        { status: 400 }
+      );
     }
 
-    let validationError: string | null = null;
+    const stage = WORKSHOP_STAGES.find((s) => s.step === targetStep);
+    if (!stage) {
+      return NextResponse.json(
+        { message: "Tahap pengerjaan tidak valid." },
+        { status: 400 }
+      );
+    }
 
-    const updated = updateQueueItem(id, (item) => {
-      const expectedNext = getNextStage(item.stage);
-      if (!expectedNext) {
-        validationError = "Unit sudah berada di tahap terakhir (Siap Diambil).";
-        return item;
-      }
+    const isFinalStage = stage.step === WORKSHOP_STAGES.length;
+    const nextStatusOrder = isFinalStage ? "Selesai" : "Dalam Pengerjaan";
+    const labelTahap = catatan
+      ? `${stage.namaStasiun} — ${catatan}`
+      : stage.namaStasiun;
 
-      if (targetStage && targetStage !== expectedNext) {
-        validationError = `Urutan tahap tidak valid. Tahap berikutnya harus: ${expectedNext}`;
-        return item;
-      }
+    const updated = await prisma.$transaction(async (tx) => {
+      const progress = await tx.progressServis.create({
+        data: {
+          idOrder,
+          tahap: labelTahap,
+          persetujuan: stage.persentase,
+        },
+      });
 
-      return {
-        ...item,
-        stage: expectedNext,
-      };
+      const order = await tx.orderServis.update({
+        where: { idOrder },
+        data: {
+          statusOrder: nextStatusOrder,
+        },
+      });
+
+      return { progress, order };
     });
 
-    if (!updated) {
-      return NextResponse.json({ ok: false, error: "Unit tidak ditemukan" }, { status: 404 });
-    }
-
-    if (validationError) {
-      return NextResponse.json({ ok: false, error: validationError }, { status: 400 });
-    }
-
-    return NextResponse.json({ ok: true, data: updated });
-  } catch {
-    return NextResponse.json({ ok: false, error: "Format permintaan tidak valid" }, { status: 400 });
+    return NextResponse.json({
+      message: `Tahap berhasil diperbarui ke ${stage.namaStasiun} (${stage.persentase}%).`,
+      data: updated,
+    });
+  } catch (error) {
+    console.error("POST /api/teknisi/progress error:", error);
+    return NextResponse.json(
+      { message: "Gagal menyimpan pembaruan progres servis." },
+      { status: 500 }
+    );
   }
 }

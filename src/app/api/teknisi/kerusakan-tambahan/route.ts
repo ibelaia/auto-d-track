@@ -1,50 +1,74 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateQueueItem } from "@/lib/workshop-stages";
+import { prisma } from "@/lib/prisma";
 
-export async function POST(req: NextRequest) {
+interface DamageBody {
+  idOrder?: string;
+  namaKomponen?: string;
+  kategoriTindakan?: string;
+  kronologi?: string;
+  estimasiBiaya?: number;
+  tambahanWaktu?: string;
+  fotoBukti?: string;
+}
+
+export async function POST(request: NextRequest) {
   try {
-    const body = await req.json();
-    const id = String(body?.id ?? "");
-    const component = String(body?.component ?? "").trim();
-    const description = String(body?.description ?? "").trim();
-    const extraCost = Number(body?.extraCost ?? 0);
-    const photoName = body?.photoName ? String(body.photoName) : undefined;
+    const body = (await request.json()) as DamageBody;
+    const idOrder = (body.idOrder || "").trim();
+    const namaKomponen = (body.namaKomponen || "").trim();
+    const kategoriTindakan = (body.kategoriTindakan || "").trim();
+    const kronologi = (body.kronologi || "").trim();
+    const tambahanWaktu = (body.tambahanWaktu || "").trim();
+    const fotoBukti = (body.fotoBukti || "").trim();
+    const estimasiBiaya = Number(body.estimasiBiaya || 0);
 
-    if (!id || !component || !description) {
+    if (
+      !idOrder ||
+      !namaKomponen ||
+      !kronologi ||
+      !fotoBukti ||
+      estimasiBiaya <= 0
+    ) {
       return NextResponse.json(
-        { ok: false, error: "Unit, komponen, dan kronologi kerusakan wajib diisi." },
-        { status: 400 }
-      );
-    }
-
-    if (Number.isNaN(extraCost) || extraCost < 0) {
-      return NextResponse.json(
-        { ok: false, error: "Estimasi biaya tambahan tidak boleh negatif." },
-        { status: 400 }
-      );
-    }
-
-    const updated = updateQueueItem(id, (item) => ({
-      ...item,
-      damageReports: [
-        ...item.damageReports,
         {
-          id: `DMG-${Date.now()}`,
-          component,
-          description,
-          extraCost,
-          photoName,
-          createdAt: new Date().toISOString(),
+          message:
+            "Unit target, nama komponen, kronologi, foto bukti, dan estimasi biaya wajib diisi.",
         },
-      ],
-    }));
-
-    if (!updated) {
-      return NextResponse.json({ ok: false, error: "Unit tidak ditemukan" }, { status: 404 });
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json({ ok: true, data: updated });
-  } catch {
-    return NextResponse.json({ ok: false, error: "Gagal menyimpan laporan kerusakan" }, { status: 400 });
+    const deskripsiLengkap = [
+      `${namaKomponen}${kategoriTindakan ? ` (${kategoriTindakan})` : ""}`,
+      kronologi,
+      tambahanWaktu ? `Est. Waktu: ${tambahanWaktu}` : "",
+    ]
+      .filter(Boolean)
+      .join(" — ");
+
+    const record = await prisma.kerusakanTambahan.create({
+      data: {
+        idOrder,
+        deskripsi: deskripsiLengkap,
+        fotoBukti,
+        estimasiBiaya,
+        statusApproval: "Pending",
+      },
+    });
+
+    return NextResponse.json(
+      {
+        message:
+          "Laporan kerusakan tambahan tersimpan dan menunggu ACC pelanggan.",
+        data: record,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("POST /api/teknisi/kerusakan-tambahan error:", error);
+    return NextResponse.json(
+      { message: "Gagal menyimpan laporan kerusakan tambahan." },
+      { status: 500 }
+    );
   }
 }

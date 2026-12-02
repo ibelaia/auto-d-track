@@ -14,6 +14,7 @@ export interface StageInfo {
   kodeStasiun: string;
   namaStasiun: string;
   subStasiun: string;
+  persentase: number;
   kapasitasBay: number;
 }
 
@@ -32,7 +33,7 @@ export interface ServiceQueueItem {
   vehicleModel: string;
   customerName: string;
   complaint: string;
-  arrivedAt: string; // dipakai untuk urutan FIFO (paling awal masuk di depan)
+  arrivedAt: string;
   stage: StageKey;
   damageReports: DamageReport[];
 }
@@ -46,6 +47,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-01",
     namaStasiun: "Menunggu Antrean",
     subStasiun: "Antrean Masuk",
+    persentase: 10,
     kapasitasBay: 5,
   },
   {
@@ -56,6 +58,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-02",
     namaStasiun: "Pemeriksaan Awal",
     subStasiun: "Diagnosa & Cek",
+    persentase: 25,
     kapasitasBay: 4,
   },
   {
@@ -66,6 +69,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-03",
     namaStasiun: "Perbaikan Mesin & Kaki",
     subStasiun: "Mesin & Kaki-Kaki",
+    persentase: 45,
     kapasitasBay: 6,
   },
   {
@@ -76,6 +80,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-04",
     namaStasiun: "Body & Cat",
     subStasiun: "Body Repair & Cat",
+    persentase: 70,
     kapasitasBay: 4,
   },
   {
@@ -86,6 +91,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-05",
     namaStasiun: "Quality Control",
     subStasiun: "Inspeksi Akhir",
+    persentase: 88,
     kapasitasBay: 3,
   },
   {
@@ -96,6 +102,7 @@ export const WORKSHOP_STAGES: StageInfo[] = [
     kodeStasiun: "ST-06",
     namaStasiun: "Siap Diambil",
     subStasiun: "Serah Terima Unit",
+    persentase: 100,
     kapasitasBay: 5,
   },
 ];
@@ -107,77 +114,31 @@ export function getNextStage(current: StageKey): StageKey | null {
 }
 
 export function getStageInfo(key: StageKey): StageInfo {
-  return (
-    WORKSHOP_STAGES.find((s) => s.key === key) ?? {
-      key: "MENUNGGU_ANTRIAN",
-      label: "Menunggu Antrean",
-      station: "Antrean Masuk",
-      step: 1,
-      kodeStasiun: "ST-01",
-      namaStasiun: "Menunggu Antrean",
-      subStasiun: "Antrean Masuk",
-      kapasitasBay: 5,
-    }
-  );
+  return WORKSHOP_STAGES.find((s) => s.key === key) ?? WORKSHOP_STAGES[0];
 }
 
-// Data contoh di memori (FIFO: urutan masuk paling lama di atas)
-const globalForQueue = globalThis as unknown as {
-  __autoDQueue?: ServiceQueueItem[];
-};
-
-export function getQueueStore(): ServiceQueueItem[] {
-  if (!globalForQueue.__autoDQueue) {
-    globalForQueue.__autoDQueue = [
-      {
-        id: "SRV-001",
-        plateNumber: "W 1234 AB",
-        vehicleModel: "Toyota Avanza 1.3",
-        customerName: "Budi Santoso",
-        complaint: "Bunyi gluduk di kaki-kaki depan dan rem bergetar",
-        arrivedAt: "2026-11-30T08:00:00.000Z",
-        stage: "PERBAIKAN_MESIN_KAKI",
-        damageReports: [],
-      },
-      {
-        id: "SRV-002",
-        plateNumber: "L 5678 CD",
-        vehicleModel: "Honda Brio Satya",
-        customerName: "Siti Rahma",
-        complaint: "Bumper depan lecet dan lampu sein kiri mati",
-        arrivedAt: "2026-11-30T09:15:00.000Z",
-        stage: "PEMERIKSAAN_AWAL",
-        damageReports: [],
-      },
-      {
-        id: "SRV-003",
-        plateNumber: "N 9012 EF",
-        vehicleModel: "Mitsubishi Xpander",
-        customerName: "Andi Wijaya",
-        complaint: "Servis berkala 40.000 km dan AC kurang dingin",
-        arrivedAt: "2026-11-30T10:30:00.000Z",
-        stage: "MENUNGGU_ANTRIAN",
-        damageReports: [],
-      },
-    ];
+export function resolveStageFromProgress(
+  latestTahap?: string | null,
+  latestPersen?: number | null,
+  statusOrder?: string | null
+): StageInfo {
+  if (statusOrder === "Selesai" || statusOrder === "Sudah Diambil") {
+    return WORKSHOP_STAGES[5];
   }
 
-  // Selalu urutkan FIFO (arrivedAt paling awal di depan)
-  return [...globalForQueue.__autoDQueue].sort(
-    (a, b) => new Date(a.arrivedAt).getTime() - new Date(b.arrivedAt).getTime()
-  );
-}
+  const normalized = (latestTahap || "").toLowerCase();
+  if (normalized) {
+    const matched = WORKSHOP_STAGES.find((st) =>
+      normalized.includes(st.namaStasiun.toLowerCase().split(" ")[0])
+    );
+    if (matched) return matched;
+  }
 
-export function updateQueueItem(
-  id: string,
-  updater: (item: ServiceQueueItem) => ServiceQueueItem
-): ServiceQueueItem | null {
-  const list = getQueueStore();
-  const idx = list.findIndex((item) => item.id === id);
-  if (idx === -1) return null;
-
-  const updated = updater(list[idx]);
-  list[idx] = updated;
-  globalForQueue.__autoDQueue = list;
-  return updated;
+  const pct = Number(latestPersen ?? 0);
+  if (pct >= 100) return WORKSHOP_STAGES[5];
+  if (pct >= 80) return WORKSHOP_STAGES[4];
+  if (pct >= 60) return WORKSHOP_STAGES[3];
+  if (pct >= 40) return WORKSHOP_STAGES[2];
+  if (pct >= 20) return WORKSHOP_STAGES[1];
+  return WORKSHOP_STAGES[0];
 }
