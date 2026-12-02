@@ -1458,4 +1458,4 @@ export default function RegistrasiPage() {
       )}
     </div>
   );
-}
+} 
