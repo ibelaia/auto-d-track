@@ -20,11 +20,15 @@ interface CreateSpkBody {
   plat?: string;
   kendaraan?: string;
   warna?: string;
+  tanggalMasuk?: string;
+  jamMasuk?: string;
+  keteranganKerusakan?: string;
   pembayaran?: string;
   catatan?: string;
   fotoKondisi?: string | null;
   dokumentasiMasuk?: DokumentasiMasukInput | null;
   serviceAdvisor?: string;
+  estimasiDurasiHari?: number;
   panels?: PanelInput[];
 }
 
@@ -34,6 +38,26 @@ function generateSpkCode(): string {
   const mm = String(now.getMonth() + 1).padStart(2, "0");
   const suffix = Math.floor(100 + Math.random() * 900);
   return `#AD-WRU-${yy}${mm}-${suffix}`;
+}
+
+function buildEntryDate(tanggalMasuk?: string, jamMasuk?: string): Date {
+  const cleanDate = (tanggalMasuk || "").trim();
+  const cleanTime = (jamMasuk || "").trim();
+
+  if (cleanDate) {
+    const normalizedTime =
+      cleanTime && /^\d{2}:\d{2}(:\d{2})?$/.test(cleanTime)
+        ? cleanTime.length === 5
+          ? `${cleanTime}:00`
+          : cleanTime
+        : "08:00:00";
+    const parsed = new Date(`${cleanDate}T${normalizedTime}`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+
+  return new Date();
 }
 
 export async function GET() {
@@ -63,20 +87,26 @@ export async function GET() {
       const noSpk =
         order.spkDigital?.noSPK ||
         `#AD-WRU-2612-${String(idx + 1).padStart(3, "0")}`;
+      const masukDate = new Date(order.tanggalMasuk);
 
       return {
         idOrder: order.idOrder,
         id: noSpk,
         tanggalTerbit: order.spkDigital?.tanggalTerbit
           ? new Date(order.spkDigital.tanggalTerbit).toISOString()
-          : new Date(order.tanggalMasuk).toISOString(),
+          : masukDate.toISOString(),
         serviceAdvisor: order.spkDigital?.serviceAdvisor || "Admin Bengkel",
         plat: order.kendaraan.noPolisi,
         pelanggan: order.kendaraan.pelanggan.nama,
         whatsapp: order.kendaraan.pelanggan.noWhatsApp,
         kendaraan: order.kendaraan.merk,
         warna: order.kendaraan.warna,
-        tanggal: new Date(order.tanggalMasuk).toLocaleDateString("id-ID", {
+        keteranganKerusakan: order.kendaraan.catatanKondisi || "",
+        jamMasuk: masukDate.toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        tanggal: masukDate.toLocaleDateString("id-ID", {
           day: "2-digit",
           month: "short",
           year: "numeric",
@@ -115,10 +145,16 @@ export async function POST(request: NextRequest) {
     const plat = (body.plat || "").trim().toUpperCase().replace(/\s+/g, " ");
     const merk = (body.kendaraan || "").trim();
     const warna = (body.warna || "").trim() || "Tidak Ditentukan";
+    const keteranganKerusakan = (body.keteranganKerusakan || "").trim();
     const pembayaran = (body.pembayaran || "Umum / Mandiri").trim();
     const catatan = (body.catatan || "").trim();
     const serviceAdvisor = (body.serviceAdvisor || "Admin Bengkel").trim();
     const panels = Array.isArray(body.panels) ? body.panels : [];
+    const entryDate = buildEntryDate(body.tanggalMasuk, body.jamMasuk);
+    const jamMasukFormatted = entryDate.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
 
     const rawFotos = Array.isArray(body.dokumentasiMasuk?.fotos)
       ? body.dokumentasiMasuk.fotos
@@ -169,6 +205,9 @@ export async function POST(request: NextRequest) {
       videos: videoMarkers,
       jumlahFoto: rawFotos.length,
       jumlahVideo: rawVideos.length,
+      waktuMasuk: entryDate.toISOString(),
+      jamMasuk: jamMasukFormatted,
+      keteranganKerusakan: keteranganKerusakan || null,
       diperbaruiPada: new Date().toISOString(),
     };
 
@@ -184,18 +223,27 @@ export async function POST(request: NextRequest) {
       (sum, item) => sum + Number(item.biaya || 0),
       0
     );
-    const totalDurasiHari = panels.reduce(
+    const panelDurasiHari = panels.reduce(
       (sum, item) => sum + Number(item.durasi || 1),
       0
     );
+    const durasiHariEfektif =
+      typeof body.estimasiDurasiHari === "number" && body.estimasiDurasiHari > 0
+        ? body.estimasiDurasiHari
+        : panelDurasiHari;
 
     const targetSelesai = new Date(
-      Date.now() + Math.max(1, Math.ceil(totalDurasiHari)) * 24 * 60 * 60 * 1000
+      entryDate.getTime() +
+        Math.max(0.25, Math.ceil(durasiHariEfektif)) * 24 * 60 * 60 * 1000
     );
 
     const catatanGabungan = [
+      `Jam Masuk: ${jamMasukFormatted}`,
       `Jalur Pembayaran: ${pembayaran}`,
-      catatan ? `Catatan: ${catatan}` : "",
+      keteranganKerusakan
+        ? `Penyebab Kerusakan: ${keteranganKerusakan}`
+        : "",
+      catatan ? `Catatan Teknisi/Pelanggan: ${catatan}` : "",
     ]
       .filter(Boolean)
       .join(" | ");
@@ -234,6 +282,7 @@ export async function POST(request: NextRequest) {
 
     const order = await prisma.orderServis.create({
       data: {
+        tanggalMasuk: entryDate,
         statusOrder: "Menunggu Pengerjaan",
         totalEstimasi,
         targetSelesai,
@@ -273,7 +322,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         message: "SPK digital otomatis diterbitkan dan disimpan ke database.",
-        data: order,
+        data: {
+          ...order,
+          jamMasuk: jamMasukFormatted,
+          keteranganKerusakan,
+        },
       },
       { status: 201 }
     );

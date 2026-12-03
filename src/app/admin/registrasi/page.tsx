@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Camera,
@@ -18,6 +18,9 @@ import {
   X,
   PlayCircle,
   Check,
+  Calendar,
+  Clock,
+  Wrench,
 } from "lucide-react";
 
 const MAX_IMAGES = 6;
@@ -98,6 +101,21 @@ interface CreatedSpkResponse {
 
 type DurasiUnit = "hari" | "jam";
 
+function getTodayDateInput(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getCurrentTimeInput(): string {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
 function createDraftCard(indexOffset = 0): DraftPanelCard {
   const tpl = panelTemplates[indexOffset % panelTemplates.length];
   return {
@@ -131,8 +149,16 @@ export default function RegistrasiPage() {
   const [plat, setPlat] = useState("");
   const [kendaraan, setKendaraan] = useState("");
   const [warna, setWarna] = useState("");
+  const [tanggalMasuk, setTanggalMasuk] = useState("");
+  const [jamMasuk, setJamMasuk] = useState("");
+  const [keteranganKerusakan, setKeteranganKerusakan] = useState("");
   const [pembayaran, setPembayaran] = useState("Umum / Mandiri");
   const [catatan, setCatatan] = useState("");
+
+  useEffect(() => {
+    setTanggalMasuk((prev) => prev || getTodayDateInput());
+    setJamMasuk((prev) => prev || getCurrentTimeInput());
+  }, []);
 
   // Pilihan card dokumen aktif (bisa pilih foto saja, video saja, atau keduanya)
   const [showPhotoCard, setShowPhotoCard] = useState(false);
@@ -184,6 +210,8 @@ export default function RegistrasiPage() {
     Boolean(whatsapp.trim()) &&
     Boolean(plat.trim()) &&
     Boolean(kendaraan.trim()) &&
+    Boolean(tanggalMasuk.trim()) &&
+    Boolean(jamMasuk.trim()) &&
     panelTerpilih.length > 0 &&
     mediaValid;
 
@@ -475,9 +503,16 @@ export default function RegistrasiPage() {
       return;
     }
 
-    if (!nama.trim() || !whatsapp.trim() || !plat.trim() || !kendaraan.trim()) {
+    if (
+      !nama.trim() ||
+      !whatsapp.trim() ||
+      !plat.trim() ||
+      !kendaraan.trim() ||
+      !tanggalMasuk.trim() ||
+      !jamMasuk.trim()
+    ) {
       setErrorMsg(
-        "Lengkapi nama pemilik, nomor WhatsApp, nomor plat, dan merek kendaraan."
+        "Lengkapi nama pemilik, nomor WhatsApp, nomor plat, merek kendaraan, tanggal masuk, dan jam masuk."
       );
       return;
     }
@@ -494,6 +529,9 @@ export default function RegistrasiPage() {
           plat: normalizedPlat,
           kendaraan: kendaraan.trim(),
           warna: warna.trim(),
+          tanggalMasuk: tanggalMasuk.trim(),
+          jamMasuk: jamMasuk.trim(),
+          keteranganKerusakan: keteranganKerusakan.trim(),
           pembayaran,
           catatan: catatan.trim(),
           fotoKondisi: images[0]?.url || null,
@@ -533,6 +571,9 @@ export default function RegistrasiPage() {
       setPlat("");
       setKendaraan("");
       setWarna("");
+      setTanggalMasuk(getTodayDateInput());
+      setJamMasuk(getCurrentTimeInput());
+      setKeteranganKerusakan("");
       setCatatan("");
       setPanelTerpilih([]);
       setDraftCards([]);
@@ -563,8 +604,8 @@ export default function RegistrasiPage() {
               Registrasi Unit Baru
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Input identitas pelanggan, bukti kondisi masuk, dan penerbitan SPK
-              digital.
+              Input identitas pelanggan, waktu masuk, keterangan kerusakan, dan
+              penerbitan SPK digital.
             </p>
           </div>
           <span
@@ -624,7 +665,7 @@ export default function RegistrasiPage() {
       <form onSubmit={handleSubmit}>
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
           <div className="space-y-6 xl:col-span-2">
-            {/* IDENTITAS & DOKUMENTASI KONDISI MASUK */}
+            {/* IDENTITAS, WAKTU MASUK & DOKUMENTASI KONDISI MASUK */}
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
               <div className="mb-6 flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -633,10 +674,11 @@ export default function RegistrasiPage() {
                   </div>
                   <div>
                     <h2 className="font-bold text-slate-900">
-                      1. Identitas Pemilik &amp; Kendaraan
+                      1. Identitas Pemilik, Kendaraan &amp; Waktu Masuk
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Data pelanggan dan identitas kendaraan
+                      Data pelanggan, kendaraan, tanggal/jam masuk, dan bukti
+                      kondisi
                     </p>
                   </div>
                 </div>
@@ -705,6 +747,34 @@ export default function RegistrasiPage() {
 
                 <div>
                   <label className="mb-2 block text-xs font-semibold text-slate-700">
+                    <Calendar size={13} className="mr-1 inline text-blue-600" />
+                    Tanggal Masuk *
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    value={tanggalMasuk}
+                    onChange={(e) => setTanggalMasuk(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold text-slate-700">
+                    <Clock size={13} className="mr-1 inline text-blue-600" />
+                    Jam Masuk *
+                  </label>
+                  <input
+                    required
+                    type="time"
+                    value={jamMasuk}
+                    onChange={(e) => setJamMasuk(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold text-slate-700">
                     Warna &amp; Kode Cat Pabrikan
                   </label>
                   <input
@@ -725,7 +795,7 @@ export default function RegistrasiPage() {
                         key={item}
                         type="button"
                         onClick={() => setPembayaran(item)}
-                        className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                        className={`rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ${
                           pembayaran === item
                             ? "border-blue-500 bg-blue-50 text-blue-700"
                             : "border-slate-200 text-slate-500"
@@ -736,6 +806,25 @@ export default function RegistrasiPage() {
                     ))}
                   </div>
                 </div>
+              </div>
+
+              {/* KETERANGAN RUSAKNYA KENAPA UNTUK TEKNISI & LACAK */}
+              <div className="mt-5">
+                <label className="mb-2 block text-xs font-semibold text-slate-700">
+                  <Wrench size={13} className="mr-1 inline text-blue-600" />
+                  Keterangan Rusaknya Kenapa (Penyebab / Kronologi Kerusakan)
+                </label>
+                <textarea
+                  value={keteranganKerusakan}
+                  onChange={(e) => setKeteranganKerusakan(e.target.value)}
+                  rows={2}
+                  placeholder="Contoh: Terserempet motor di area parkir, bumper depan baret dalam dan pintu kiri sedikit penyok..."
+                  className="w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Ditampilkan ke bagian teknis dan halaman lacak agar acuan
+                  pengerjaan jelas.
+                </p>
               </div>
 
               {/* DOKUMENTASI VISUAL KONDISI MASUK */}
@@ -1255,13 +1344,13 @@ export default function RegistrasiPage() {
 
               <div className="mt-5">
                 <label className="mb-2 block text-xs font-semibold text-slate-700">
-                  Catatan Khusus Pelanggan / Keluhan Teknisi
+                  Catatan Khusus Pelanggan / Instruksi Teknisi
                 </label>
                 <textarea
                   value={catatan}
                   onChange={(e) => setCatatan(e.target.value)}
                   rows={3}
-                  placeholder="Tuliskan keluhan atau permintaan khusus pemilik unit..."
+                  placeholder="Tuliskan instruksi pengerjaan, permintaan warna, atau catatan khusus untuk teknisi..."
                   className="w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
@@ -1310,7 +1399,9 @@ export default function RegistrasiPage() {
                       step="0.5"
                       min="0.5"
                       aria-label="Atur estimasi durasi"
-                      value={isCustomDurasi ? customDurasi : nilaiInputDurasi || ""}
+                      value={
+                        isCustomDurasi ? customDurasi : nilaiInputDurasi || ""
+                      }
                       placeholder="-"
                       onChange={(e) => {
                         setIsCustomDurasi(true);
@@ -1335,6 +1426,12 @@ export default function RegistrasiPage() {
               </div>
 
               <div className="mt-4 space-y-3 border-b border-slate-100 pb-4 text-xs">
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500">Waktu Masuk</span>
+                  <span className="font-semibold text-slate-700">
+                    {tanggalMasuk || "-"} · {jamMasuk || "-"}
+                  </span>
+                </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-slate-500">Target Selesai</span>
                   <span className="font-semibold text-slate-700">
@@ -1458,4 +1555,4 @@ export default function RegistrasiPage() {
       )}
     </div>
   );
-} 
+}
