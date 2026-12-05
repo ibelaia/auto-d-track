@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
             panelPerbaikan: true,
             kerusakanTambahan: true,
             progressServis: {
-              orderBy: { waktuUpdate: 'asc' },
+              orderBy: { waktuUpdate: 'desc' },
             },
           },
         },
@@ -51,6 +51,8 @@ export async function GET(request: NextRequest) {
         merk: kendaraan.merk,
         warna: kendaraan.warna,
         catatanKondisi: kendaraan.catatanKondisi,
+        fotoKondisi: kendaraan.fotoKondisi,
+        dokumentasiKondisi: kendaraan.dokumentasiKondisi,
         namaPelanggan: kendaraan.pelanggan?.nama || 'Pelanggan Bengkel',
         noWhatsApp: kendaraan.pelanggan?.noWhatsApp || '',
       },

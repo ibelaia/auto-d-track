@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useEffect, useState, useCallback, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import {
   Wrench,
   Flame,
@@ -11,19 +11,16 @@ import {
   Search,
   ArrowRight,
   LogOut,
-  Clock,
   Camera,
   Send,
   ShieldCheck,
   Car,
-  FileText,
-  Sparkles,
   Check,
   X,
   Menu,
   SlidersHorizontal,
-} from 'lucide-react';
-import { WORKSHOP_STAGES } from '@/lib/workshop-stages';
+} from "lucide-react";
+import { WORKSHOP_STAGES } from "@/lib/workshop-stages";
 
 interface PanelItem {
   idPanel: string;
@@ -87,87 +84,111 @@ interface CompletedUnit {
   waktuSelesai: string;
 }
 
-type TeknisiMenu = 'antrean' | 'oven' | 'kerusakan' | 'qc';
+type TeknisiMenu = "antrean" | "oven" | "kerusakan" | "qc";
 
 function formatRupiah(amount: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
     maximumFractionDigits: 0,
   }).format(amount);
 }
 
 function formatWaktu(dateStr: string | null | undefined): string {
-  if (!dateStr) return '-';
+  if (!dateStr) return "-";
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return new Intl.DateTimeFormat('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
+  if (Number.isNaN(d.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   }).format(d);
 }
 
 export default function TeknisiWorkshopPage() {
   const router = useRouter();
 
-  const [activeMenu, setActiveMenu] = useState<TeknisiMenu>('antrean');
+  const [activeMenu, setActiveMenu] = useState<TeknisiMenu>("antrean");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [teknisiName, setTeknisiName] = useState('Supratman (Foreman)');
+  const [teknisiName, setTeknisiName] = useState("Supratman (Foreman)");
 
   const [antrean, setAntrean] = useState<AntreanUnit[]>([]);
   const [riwayatSelesai, setRiwayatSelesai] = useState<CompletedUnit[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [lastStageNotice, setLastStageNotice] = useState<string | null>(null);
 
-  // Filter antrean FIFO
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedStepFilter, setSelectedStepFilter] = useState<number | 'ALL'>('ALL');
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedStepFilter, setSelectedStepFilter] = useState<number | "ALL">(
+    "ALL"
+  );
 
-  // Toast feedback
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: "success" | "error";
     text: string;
   } | null>(null);
 
-  // Modal Update Status (UC-07)
-  const [updateModalUnit, setUpdateModalUnit] = useState<AntreanUnit | null>(null);
-  const [catatanProgress, setCatatanProgress] = useState('');
+  const [updateModalUnit, setUpdateModalUnit] = useState<AntreanUnit | null>(
+    null
+  );
+  const [catatanProgress, setCatatanProgress] = useState("");
   const [submittingProgress, setSubmittingProgress] = useState(false);
 
-  // Form Lapor Kerusakan Tambahan (UC-08)
-  const [targetOrderId, setTargetOrderId] = useState('');
-  const [namaKomponen, setNamaKomponen] = useState('');
-  const [kategoriTindakan, setKategoriTindakan] = useState('');
-  const [kronologi, setKronologi] = useState('');
-  const [estimasiBiaya, setEstimasiBiaya] = useState('');
-  const [tambahanWaktu, setTambahanWaktu] = useState('');
-  const [fotoPreview, setFotoPreview] = useState('');
+  const [targetOrderId, setTargetOrderId] = useState("");
+  const [namaKomponen, setNamaKomponen] = useState("");
+  const [kategoriTindakan, setKategoriTindakan] = useState("");
+  const [kronologi, setKronologi] = useState("");
+  const [estimasiBiaya, setEstimasiBiaya] = useState("");
+  const [tambahanWaktu, setTambahanWaktu] = useState("");
+  const [fotoPreview, setFotoPreview] = useState("");
   const [submittingDamage, setSubmittingDamage] = useState(false);
 
-  // Catatan Bilik Oven
-  const [ovenNote, setOvenNote] = useState('');
+  const [ovenNote, setOvenNote] = useState("");
   const [ovenLogs, setOvenLogs] = useState<
     { waktu: string; penulis: string; isi: string }[]
   >([
     {
-      waktu: '11:35 WIB',
-      penulis: 'Agus R. (Teknisi Cat)',
-      isi: 'Bumper depan aman, tidak ada debu menempel (dust-free). Ventilasi udara lancar.',
+      waktu: "11:35 WIB",
+      penulis: "Agus R. (Teknisi Cat)",
+      isi: "Bumper depan aman, tidak ada debu menempel (dust-free). Ventilasi udara lancar.",
     },
   ]);
 
-  const loadAntrean = useCallback(async (manual = false) => {
+  const loadAntrean = useCallback(async (manual = false, silent = false) => {
     if (manual) setRefreshing(true);
-    else setLoading(true);
+    else if (!silent) setLoading(true);
 
     try {
-      const res = await fetch('/api/teknisi/antrean', { cache: 'no-store' });
+      const res = await fetch("/api/teknisi/antrean", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        const list: AntreanUnit[] = Array.isArray(data.antrean) ? data.antrean : [];
-        setAntrean(list);
+        const list: AntreanUnit[] = Array.isArray(data.antrean)
+          ? data.antrean
+          : [];
+        setAntrean((prev) => {
+          if (prev.length > 0 && list.length > prev.length) {
+            const newest = list.find(
+              (item) => !prev.some((oldItem) => oldItem.idOrder === item.idOrder)
+            );
+            if (newest) {
+              setLastStageNotice(
+                `SPK baru masuk ke ST-01 (Menunggu Antrean): ${newest.noPolisi} • ${newest.merk} (No. SPK: ${newest.noSPK})`
+              );
+            }
+          } else if (prev.length > 0 && list.length > 0) {
+            for (const item of list) {
+              const oldItem = prev.find((p) => p.idOrder === item.idOrder);
+              if (oldItem && oldItem.currentStep !== item.currentStep) {
+                setLastStageNotice(
+                  `Tahap ${item.noPolisi} diperbarui: Tahap ${item.currentStep}/6 • ${item.currentTahap} (${item.persentase}%)`
+                );
+                break;
+              }
+            }
+          }
+          return list;
+        });
         setRiwayatSelesai(
           Array.isArray(data.riwayatSelesai) ? data.riwayatSelesai : []
         );
@@ -176,7 +197,7 @@ export default function TeknisiWorkshopPage() {
         }
       }
     } catch (err) {
-      console.error('Gagal memuat antrean teknisi:', err);
+      console.error("Gagal memuat antrean teknisi:", err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -185,7 +206,7 @@ export default function TeknisiWorkshopPage() {
 
   useEffect(() => {
     try {
-      const rawSession = localStorage.getItem('auto_d_session');
+      const rawSession = localStorage.getItem("auto_d_session");
       if (rawSession) {
         const parsed = JSON.parse(rawSession);
         if (parsed.userName) setTeknisiName(parsed.userName);
@@ -194,17 +215,32 @@ export default function TeknisiWorkshopPage() {
       // Abaikan jika localStorage kosong
     }
 
-    loadAntrean(false);
+    loadAntrean(false, false);
+
+    const intervalId = window.setInterval(() => {
+      loadAntrean(false, true);
+    }, 5000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadAntrean(false, true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [loadAntrean]);
 
-  const showToast = (type: 'success' | 'error', text: string) => {
+  const showToast = (type: "success" | "error", text: string) => {
     setFeedback({ type, text });
     setTimeout(() => {
       setFeedback(null);
     }, 4500);
   };
 
-  // Hitung jumlah unit per stasiun untuk FIFO Pipeline
   const pipelineCounts = useMemo(() => {
     return WORKSHOP_STAGES.map((stage) => {
       const units = antrean.filter((u) => u.currentStep === stage.step);
@@ -216,11 +252,10 @@ export default function TeknisiWorkshopPage() {
     });
   }, [antrean]);
 
-  // Daftar terfilter
   const filteredAntrean = useMemo(() => {
     return antrean.filter((item) => {
       const matchStep =
-        selectedStepFilter === 'ALL' || item.currentStep === selectedStepFilter;
+        selectedStepFilter === "ALL" || item.currentStep === selectedStepFilter;
       const q = searchQuery.trim().toLowerCase();
       const matchQuery =
         !q ||
@@ -232,7 +267,6 @@ export default function TeknisiWorkshopPage() {
     });
   }, [antrean, selectedStepFilter, searchQuery]);
 
-  // Unit aktif di bilik oven (tahap 4)
   const ovenUnits = useMemo(
     () => antrean.filter((u) => u.currentStep === 4),
     [antrean]
@@ -241,14 +275,11 @@ export default function TeknisiWorkshopPage() {
     () => antrean.filter((u) => u.currentStep === 3),
     [antrean]
   );
-
-  // Unit siap/sedang inspeksi QC (tahap 5 & 6)
   const qcReadyUnits = useMemo(
     () => antrean.filter((u) => u.currentStep >= 5),
     [antrean]
   );
 
-  // Semua riwayat pengajuan kerusakan tambahan hari ini
   const allDamageReports = useMemo(() => {
     return antrean.flatMap((u) =>
       u.kerusakanTambahan.map((k) => ({
@@ -260,17 +291,16 @@ export default function TeknisiWorkshopPage() {
     );
   }, [antrean]);
 
-  // Handler Update Status Progres (UC-07)
   const handleConfirmUpdateStage = async (
     unit: AntreanUnit,
     targetStep: number,
-    note = ''
+    note = ""
   ) => {
     setSubmittingProgress(true);
     try {
-      const res = await fetch('/api/teknisi/progress', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/teknisi/progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idOrder: unit.idOrder,
           targetStep,
@@ -279,64 +309,68 @@ export default function TeknisiWorkshopPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast('error', data.message || 'Gagal memperbarui tahapan.');
+        showToast("error", data.message || "Gagal memperbarui tahapan.");
         return;
       }
 
-      showToast('success', data.message || 'Status unit berhasil diperbarui.');
+      const targetStageObj = WORKSHOP_STAGES.find((s) => s.step === targetStep);
+      setLastStageNotice(
+        `${unit.noPolisi} pindah ke Tahap ${targetStep}/6 • ${
+          targetStageObj?.namaStasiun || "Tahap Diperbarui"
+        } dan tersinkron ke pelanggan.`
+      );
+      showToast("success", data.message || "Status unit berhasil diperbarui.");
       setUpdateModalUnit(null);
-      setCatatanProgress('');
-      await loadAntrean(true);
+      setCatatanProgress("");
+      await loadAntrean(true, false);
     } catch {
-      showToast('error', 'Terjadi kesalahan jaringan saat menyimpan status.');
+      showToast("error", "Terjadi kesalahan jaringan saat menyimpan status.");
     } finally {
       setSubmittingProgress(false);
     }
   };
 
-  // Handler Unggah Foto (Konversi Data URL untuk disimpan langsung di kolom fotoBukti)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
-      showToast('error', 'Ukuran foto maksimal 2 MB agar unggahan cepat.');
+      showToast("error", "Ukuran foto maksimal 2 MB agar unggahan cepat.");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
+      if (typeof reader.result === "string") {
         setFotoPreview(reader.result);
       }
     };
     reader.readAsDataURL(file);
   };
 
-  // Handler Submit Laporan Kerusakan Tambahan (UC-08)
   const handleSubmitKerusakan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetOrderId) {
-      showToast('error', 'Pilih unit kendaraan terlebih dahulu.');
+      showToast("error", "Pilih unit kendaraan terlebih dahulu.");
       return;
     }
     if (!namaKomponen.trim() || !kronologi.trim()) {
-      showToast('error', 'Nama komponen dan kronologi temuan wajib diisi.');
+      showToast("error", "Nama komponen dan kronologi temuan wajib diisi.");
       return;
     }
     if (!fotoPreview) {
-      showToast('error', 'Foto bukti temuan kerusakan wajib dilampirkan.');
+      showToast("error", "Foto bukti temuan kerusakan wajib dilampirkan.");
       return;
     }
-    const biayaNum = Number(estimasiBiaya.replace(/\D/g, ''));
+    const biayaNum = Number(estimasiBiaya.replace(/\D/g, ""));
     if (!biayaNum || biayaNum <= 0) {
-      showToast('error', 'Masukkan nominal estimasi biaya tambahan yang valid.');
+      showToast("error", "Masukkan nominal estimasi biaya tambahan yang valid.");
       return;
     }
 
     setSubmittingDamage(true);
     try {
-      const res = await fetch('/api/teknisi/kerusakan-tambahan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/teknisi/kerusakan-tambahan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idOrder: targetOrderId,
           namaKomponen,
@@ -349,21 +383,22 @@ export default function TeknisiWorkshopPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast('error', data.message || 'Gagal mengirim laporan kerusakan.');
+        showToast("error", data.message || "Gagal mengirim laporan kerusakan.");
         return;
       }
 
       showToast(
-        'success',
-        data.message || 'Laporan kerusakan tambahan berhasil dikirim ke pelanggan.'
+        "success",
+        data.message ||
+          "Laporan kerusakan tambahan berhasil dikirim ke pelanggan."
       );
-      setNamaKomponen('');
-      setKronologi('');
-      setEstimasiBiaya('');
-      setFotoPreview('');
-      await loadAntrean(true);
+      setNamaKomponen("");
+      setKronologi("");
+      setEstimasiBiaya("");
+      setFotoPreview("");
+      await loadAntrean(true, false);
     } catch {
-      showToast('error', 'Gagal terhubung ke server saat mengirim laporan.');
+      showToast("error", "Gagal terhubung ke server saat mengirim laporan.");
     } finally {
       setSubmittingDamage(false);
     }
@@ -371,15 +406,15 @@ export default function TeknisiWorkshopPage() {
 
   const handleOpenLaporForUnit = (unit: AntreanUnit) => {
     setTargetOrderId(unit.idOrder);
-    setActiveMenu('kerusakan');
+    setActiveMenu("kerusakan");
   };
 
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      localStorage.removeItem('auto_d_session');
+      await fetch("/api/auth/logout", { method: "POST" });
+      localStorage.removeItem("auto_d_session");
     } finally {
-      router.push('/login');
+      router.push("/login");
     }
   };
 
@@ -390,28 +425,28 @@ export default function TeknisiWorkshopPage() {
     badge?: number;
   }[] = [
     {
-      key: 'antrean',
-      label: 'Antrean Workshop FIFO',
+      key: "antrean",
+      label: "Antrean Workshop FIFO",
       icon: Wrench,
       badge: antrean.length,
     },
     {
-      key: 'oven',
-      label: 'Bilik Oven Pengecatan',
+      key: "oven",
+      label: "Bilik Oven Pengecatan",
       icon: Flame,
       badge: ovenUnits.length,
     },
     {
-      key: 'kerusakan',
-      label: 'Lapor Temuan Kerusakan',
+      key: "kerusakan",
+      label: "Lapor Temuan Kerusakan",
       icon: AlertTriangle,
       badge: allDamageReports.filter(
-        (d) => d.statusApproval.toLowerCase() === 'pending'
+        (d) => d.statusApproval.toLowerCase() === "pending"
       ).length,
     },
     {
-      key: 'qc',
-      label: 'Kontrol Kualitas & Poles',
+      key: "qc",
+      label: "Kontrol Kualitas & Poles",
       icon: CheckCircle2,
       badge: qcReadyUnits.length,
     },
@@ -419,7 +454,6 @@ export default function TeknisiWorkshopPage() {
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-slate-100/80 flex">
-      {/* Overlay Mobile Sidebar */}
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
@@ -427,10 +461,9 @@ export default function TeknisiWorkshopPage() {
         />
       )}
 
-      {/* Sidebar Kiri - Tema Gelap Sesuai Acuan Desain */}
       <aside
         className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-slate-950 text-white flex flex-col justify-between border-r border-slate-800 transition-transform duration-200 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
         <div>
@@ -471,20 +504,20 @@ export default function TeknisiWorkshopPage() {
                   }}
                   className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                     isActive
-                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
-                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                      ? "bg-blue-600 text-white shadow-sm shadow-blue-600/30"
+                      : "text-slate-300 hover:bg-slate-900 hover:text-white"
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {typeof item.badge === 'number' && item.badge > 0 && (
+                  {typeof item.badge === "number" && item.badge > 0 && (
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         isActive
-                          ? 'bg-white/20 text-white'
-                          : 'bg-slate-800 text-slate-300'
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-800 text-slate-300"
                       }`}
                     >
                       {item.badge}
@@ -496,17 +529,12 @@ export default function TeknisiWorkshopPage() {
           </nav>
         </div>
 
-        {/* Status Teknisi Online */}
         <div className="p-4 border-t border-slate-800/90 space-y-3">
           <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/30 text-blue-400 font-bold text-xs flex items-center justify-center shrink-0">
               SP
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                ONLINE
-              </p>
               <p className="text-xs font-bold text-white truncate">
                 {teknisiName}
               </p>
@@ -527,10 +555,8 @@ export default function TeknisiWorkshopPage() {
         </div>
       </aside>
 
-      {/* Konten Utama */}
       <div className="flex-1 min-w-0 flex flex-col justify-between">
         <div>
-          {/* Header Top Bar */}
           <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sticky top-0 z-30">
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -559,12 +585,12 @@ export default function TeknisiWorkshopPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => loadAntrean(true)}
+                  onClick={() => loadAntrean(true, false)}
                   disabled={refreshing}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                    className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
                   />
                   <span>Segarkan</span>
                 </button>
@@ -572,18 +598,17 @@ export default function TeknisiWorkshopPage() {
             </div>
           </header>
 
-          {/* Notifikasi Feedback */}
           {feedback && (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
               <div
                 className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
-                  feedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                  feedback.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-rose-50 border-rose-200 text-rose-800"
                 }`}
               >
                 <span className="flex items-center gap-2">
-                  {feedback.type === 'success' ? (
+                  {feedback.type === "success" ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -601,13 +626,24 @@ export default function TeknisiWorkshopPage() {
             </div>
           )}
 
+          {lastStageNotice && (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3">
+              <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/90 text-blue-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <span>{lastStageNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setLastStageNotice(null)}
+                  className="text-blue-500 hover:text-blue-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-            {/* ===================================================== */}
-            {/* TAB 1: ANTREAN WORKSHOP FIFO (UC-06 & UC-07)          */}
-            {/* ===================================================== */}
-            {activeMenu === 'antrean' && (
+            {activeMenu === "antrean" && (
               <>
-                {/* Lajur Alur Kerja Bengkel (FIFO Pipeline) */}
                 <section className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -625,27 +661,29 @@ export default function TeknisiWorkshopPage() {
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                    {pipelineCounts.map((st, idx) => {
-  const isSelected = selectedStepFilter === st.step;
-  return (
-    <button
-      key={`${st.step}-${idx}`}
+                    {pipelineCounts.map((st) => {
+                      const isSelected = selectedStepFilter === st.step;
+                      return (
+                        <button
+                          key={st.step}
                           type="button"
                           onClick={() =>
                             setSelectedStepFilter((prev) =>
-                              prev === st.step ? 'ALL' : st.step
+                              prev === st.step ? "ALL" : st.step
                             )
                           }
                           className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
                             isSelected
-                              ? 'bg-slate-900 text-white border-slate-900 shadow-md'
-                              : 'bg-slate-50/80 hover:bg-slate-100 text-slate-800 border-slate-200'
+                              ? "bg-slate-900 text-white border-slate-900 shadow-md"
+                              : st.count > 0
+                                ? "bg-blue-50/40 hover:bg-blue-50 text-slate-800 border-blue-200"
+                                : "bg-slate-50/80 hover:bg-slate-100 text-slate-800 border-slate-200"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span
                               className={`text-[9px] font-bold uppercase tracking-wider ${
-                                isSelected ? 'text-blue-300' : 'text-slate-400'
+                                isSelected ? "text-blue-300" : "text-slate-400"
                               }`}
                             >
                               {st.kodeStasiun}
@@ -653,10 +691,10 @@ export default function TeknisiWorkshopPage() {
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                                 isSelected
-                                  ? 'bg-blue-600 text-white'
+                                  ? "bg-blue-600 text-white"
                                   : st.count > 0
-                                  ? 'bg-blue-100 text-blue-700'
-                                  : 'bg-slate-200 text-slate-600'
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-slate-200 text-slate-600"
                               }`}
                             >
                               {st.count} Unit
@@ -669,7 +707,7 @@ export default function TeknisiWorkshopPage() {
                             </p>
                             <p
                               className={`text-[10px] truncate mt-0.5 ${
-                                isSelected ? 'text-slate-300' : 'text-slate-500'
+                                isSelected ? "text-slate-300" : "text-slate-500"
                               }`}
                             >
                               {st.subStasiun}
@@ -693,15 +731,16 @@ export default function TeknisiWorkshopPage() {
                   </div>
                 </section>
 
-                {/* Daftar Antrean Unit Berjalan (Urutan FIFO) */}
                 <section className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-4">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                        Daftar Antrean Unit Berjalan di Lantai Kerja (Urutan Kedatangan FIFO)
+                        Daftar Antrean Unit Berjalan di Lantai Kerja (Urutan
+                        Kedatangan FIFO)
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Tersinkronisasi otomatis dengan SPK aktif Front Office dan Portal Pelacakan Pelanggan.
+                        Tersinkronisasi otomatis dengan SPK aktif Front Office
+                        dan Portal Pelacakan Pelanggan.
                       </p>
                     </div>
 
@@ -723,16 +762,16 @@ export default function TeknisiWorkshopPage() {
                           value={String(selectedStepFilter)}
                           onChange={(e) =>
                             setSelectedStepFilter(
-                              e.target.value === 'ALL'
-                                ? 'ALL'
+                              e.target.value === "ALL"
+                                ? "ALL"
                                 : Number(e.target.value)
                             )
                           }
                           className="pl-7 pr-6 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                         >
                           <option value="ALL">Semua Stasiun Kerja</option>
-                          {WORKSHOP_STAGES.map((s, idx) => (
-                            <option key={`${s.step}-${idx}`} value={s.step}>
+                          {WORKSHOP_STAGES.map((s) => (
+                            <option key={s.step} value={s.step}>
                               Tahap {s.step}: {s.namaStasiun}
                             </option>
                           ))}
@@ -752,19 +791,20 @@ export default function TeknisiWorkshopPage() {
                         Belum ada antrean kerja yang cocok
                       </p>
                       <p className="text-xs text-slate-500">
-                        Unit akan otomatis muncul setelah Staf Administrasi menerbitkan SPK Digital.
+                        Unit akan otomatis muncul setelah Staf Administrasi
+                        menerbitkan SPK Digital.
                       </p>
                     </div>
                   ) : (
                     <div className="space-y-3">
                       {filteredAntrean.map((unit) => {
                         const pendingAddOn = unit.kerusakanTambahan.find(
-                          (k) => k.statusApproval.toLowerCase() === 'pending'
+                          (k) => k.statusApproval.toLowerCase() === "pending"
                         );
                         const approvedAddOn = unit.kerusakanTambahan.find(
                           (k) =>
-                            k.statusApproval.toLowerCase() === 'approved' ||
-                            k.statusApproval.toLowerCase() === 'disetujui'
+                            k.statusApproval.toLowerCase() === "approved" ||
+                            k.statusApproval.toLowerCase() === "disetujui"
                         );
 
                         return (
@@ -772,7 +812,6 @@ export default function TeknisiWorkshopPage() {
                             key={unit.idOrder}
                             className="border border-slate-200 hover:border-blue-300 rounded-2xl p-4 bg-white transition shadow-2xs space-y-3"
                           >
-                            {/* Baris Atas Kartu FIFO */}
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="bg-slate-900 text-white font-mono text-[11px] font-bold px-2.5 py-1 rounded-md">
@@ -803,7 +842,6 @@ export default function TeknisiWorkshopPage() {
                               </span>
                             </div>
 
-                            {/* Info Unit & Lingkup Panel */}
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                               <div className="md:col-span-4 flex items-center gap-3">
                                 <span className="bg-slate-900 text-white font-mono text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg shrink-0">
@@ -830,7 +868,7 @@ export default function TeknisiWorkshopPage() {
                                           (p) =>
                                             `${p.namaPanel} (${p.jenisTindakan})`
                                         )
-                                        .join(', ')
+                                        .join(", ")
                                     : unit.catatanKondisi}
                                 </p>
                               </div>
@@ -845,11 +883,11 @@ export default function TeknisiWorkshopPage() {
                               </div>
                             </div>
 
-                            {/* Progress Bar 6 Segmen */}
                             <div className="space-y-1.5 bg-slate-50 p-3 rounded-xl border border-slate-100">
                               <div className="flex items-center justify-between text-xs">
                                 <span className="font-semibold text-slate-700">
-                                  Tahap {unit.currentStep} dari 6: {unit.currentTahap}
+                                  Tahap {unit.currentStep} dari 6:{" "}
+                                  {unit.currentTahap}
                                 </span>
                                 <span className="font-bold text-blue-700">
                                   {unit.persentase}% Selesai
@@ -861,20 +899,19 @@ export default function TeknisiWorkshopPage() {
                                     key={seg}
                                     className={`h-2 rounded-full ${
                                       seg <= unit.currentStep
-                                        ? 'bg-blue-600'
-                                        : 'bg-slate-200'
+                                        ? "bg-blue-600"
+                                        : "bg-slate-200"
                                     }`}
                                   />
                                 ))}
                               </div>
                             </div>
 
-                            {/* Tombol Aksi Cepat Teknisi */}
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                               <div className="text-xs text-slate-500">
                                 {unit.nextStage ? (
                                   <span>
-                                    Tahap Selanjutnya:{' '}
+                                    Tahap Selanjutnya:{" "}
                                     <strong className="text-slate-800">
                                       {unit.nextStage.tahapLabel}
                                     </strong>
@@ -900,7 +937,7 @@ export default function TeknisiWorkshopPage() {
                                     type="button"
                                     onClick={() => {
                                       setUpdateModalUnit(unit);
-                                      setCatatanProgress('');
+                                      setCatatanProgress("");
                                     }}
                                     className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
                                   >
@@ -919,10 +956,7 @@ export default function TeknisiWorkshopPage() {
               </>
             )}
 
-            {/* ===================================================== */}
-            {/* TAB 2: BILIK OVEN PENGECATAN                          */}
-            {/* ===================================================== */}
-            {activeMenu === 'oven' && (
+            {activeMenu === "oven" && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-8 space-y-5">
                   <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
@@ -937,8 +971,8 @@ export default function TeknisiWorkshopPage() {
                       </div>
                       <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-100 text-amber-800">
                         {ovenUnits.length > 0
-                          ? 'Sedang Siklus Oven (Baking)'
-                          : 'Bilik Oven Standby'}
+                          ? "Sedang Siklus Oven (Baking)"
+                          : "Bilik Oven Standby"}
                       </span>
                     </div>
 
@@ -967,7 +1001,7 @@ export default function TeknisiWorkshopPage() {
                                   handleConfirmUpdateStage(
                                     unit,
                                     unit.nextStage!.step,
-                                    'Selesai siklus oven 60°C, lanjut ke Poles & Finishing'
+                                    "Selesai siklus oven 60°C, lanjut ke Poles & Finishing"
                                   )
                                 }
                                 disabled={submittingProgress}
@@ -1017,14 +1051,14 @@ export default function TeknisiWorkshopPage() {
                           Tidak ada unit yang sedang dipanggang di Bilik Oven
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          Pindahkan unit dari tahap Dempul &amp; Epoxy untuk memulai siklus oven.
+                          Pindahkan unit dari tahap Dempul &amp; Epoxy untuk
+                          memulai siklus oven.
                         </p>
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Kolom Kanan: Antrean Masuk Oven & Log Teknisi */}
                 <div className="lg:col-span-4 space-y-5">
                   <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -1053,7 +1087,7 @@ export default function TeknisiWorkshopPage() {
                               handleConfirmUpdateStage(
                                 u,
                                 4,
-                                'Masuk Bilik Oven 01 untuk siklus pengecatan'
+                                "Masuk Bilik Oven 01 untuk siklus pengecatan"
                               )
                             }
                             disabled={submittingProgress}
@@ -1101,16 +1135,16 @@ export default function TeknisiWorkshopPage() {
                           if (!ovenNote.trim()) return;
                           setOvenLogs((prev) => [
                             {
-                              waktu: new Intl.DateTimeFormat('id-ID', {
-                                hour: '2-digit',
-                                minute: '2-digit',
+                              waktu: new Intl.DateTimeFormat("id-ID", {
+                                hour: "2-digit",
+                                minute: "2-digit",
                               }).format(new Date()),
                               penulis: teknisiName,
                               isi: ovenNote.trim(),
                             },
                             ...prev,
                           ]);
-                          setOvenNote('');
+                          setOvenNote("");
                         }}
                         className="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2 rounded-xl cursor-pointer"
                       >
@@ -1122,10 +1156,7 @@ export default function TeknisiWorkshopPage() {
               </div>
             )}
 
-            {/* ===================================================== */}
-            {/* TAB 3: LAPOR TEMUAN KERUSAKAN TAMBAHAN (UC-08)        */}
-            {/* ===================================================== */}
-            {activeMenu === 'kerusakan' && (
+            {activeMenu === "kerusakan" && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <form
                   onSubmit={handleSubmitKerusakan}
@@ -1139,7 +1170,8 @@ export default function TeknisiWorkshopPage() {
                       Formulir Pelaporan Kerusakan Baru (Add-on Damage)
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Catat temuan kerusakan yang baru teridentifikasi saat pembongkaran agar pelanggan dapat memberikan ACC digital.
+                      Catat temuan kerusakan yang baru teridentifikasi saat
+                      pembongkaran agar pelanggan dapat memberikan ACC digital.
                     </p>
                   </div>
 
@@ -1218,16 +1250,16 @@ export default function TeknisiWorkshopPage() {
                         inputMode="numeric"
                         value={estimasiBiaya}
                         onChange={(e) => {
-                          const digitsOnly = e.target.value.replace(/\D/g, '');
+                          const digitsOnly = e.target.value.replace(/\D/g, "");
                           if (!digitsOnly) {
-                            setEstimasiBiaya('');
+                            setEstimasiBiaya("");
                             return;
                           }
                           setEstimasiBiaya(
-                            Number(digitsOnly).toLocaleString('id-ID')
+                            Number(digitsOnly).toLocaleString("id-ID")
                           );
                         }}
-                        placeholder="1.000"
+                        placeholder="150.000"
                         className="w-full px-3.5 py-2.5 text-xs bg-white text-slate-900 placeholder:text-slate-400 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
@@ -1246,7 +1278,6 @@ export default function TeknisiWorkshopPage() {
                     </div>
                   </div>
 
-                  {/* Unggah Foto Bukti Fisik */}
                   <div className="space-y-2">
                     <label className="block text-xs font-bold text-slate-700">
                       Foto Bukti Fisik Kerusakan *
@@ -1259,7 +1290,8 @@ export default function TeknisiWorkshopPage() {
                             Unggah foto komponen rusak (Maks. 2 MB)
                           </p>
                           <p className="text-slate-500">
-                            Foto akan langsung ditampilkan pada portal persetujuan pelanggan.
+                            Foto akan langsung ditampilkan pada portal persetujuan
+                            pelanggan.
                           </p>
                         </div>
                       </div>
@@ -1283,7 +1315,7 @@ export default function TeknisiWorkshopPage() {
                         />
                         <button
                           type="button"
-                          onClick={() => setFotoPreview('')}
+                          onClick={() => setFotoPreview("")}
                           className="absolute top-1.5 right-1.5 bg-slate-900/80 text-white p-1 rounded-full cursor-pointer"
                         >
                           <X className="w-3 h-3" />
@@ -1301,14 +1333,13 @@ export default function TeknisiWorkshopPage() {
                       <Send className="w-4 h-4" />
                       <span>
                         {submittingDamage
-                          ? 'Mengirim laporan...'
-                          : 'Kirim Laporan & Minta ACC Pelanggan'}
+                          ? "Mengirim laporan..."
+                          : "Kirim Laporan & Minta ACC Pelanggan"}
                       </span>
                     </button>
                   </div>
                 </form>
 
-                {/* Status Pengajuan ACC Hari Ini */}
                 <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3 h-fit">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                     Status Pengajuan ACC Aktif
@@ -1322,11 +1353,11 @@ export default function TeknisiWorkshopPage() {
                       {allDamageReports.map((item) => {
                         const statusLower = item.statusApproval.toLowerCase();
                         const isApproved =
-                          statusLower === 'approved' ||
-                          statusLower === 'disetujui';
+                          statusLower === "approved" ||
+                          statusLower === "disetujui";
                         const isRejected =
-                          statusLower === 'rejected' ||
-                          statusLower === 'ditolak';
+                          statusLower === "rejected" ||
+                          statusLower === "ditolak";
 
                         return (
                           <div
@@ -1340,17 +1371,17 @@ export default function TeknisiWorkshopPage() {
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                   isApproved
-                                    ? 'bg-emerald-100 text-emerald-800'
+                                    ? "bg-emerald-100 text-emerald-800"
                                     : isRejected
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-amber-100 text-amber-800"
                                 }`}
                               >
                                 {isApproved
-                                  ? 'DISETUJUI (ACC)'
+                                  ? "DISETUJUI (ACC)"
                                   : isRejected
-                                  ? 'DITOLAK'
-                                  : 'MENUNGGU ACC'}
+                                    ? "DITOLAK"
+                                    : "MENUNGGU ACC"}
                               </span>
                             </div>
                             <p className="text-slate-700 font-medium line-clamp-2">
@@ -1368,10 +1399,7 @@ export default function TeknisiWorkshopPage() {
               </div>
             )}
 
-            {/* ===================================================== */}
-            {/* TAB 4: KONTROL KUALITAS & POLES (INSPEKSI QC AKHIR)   */}
-            {/* ===================================================== */}
-            {activeMenu === 'qc' && (
+            {activeMenu === "qc" && (
               <div className="space-y-5">
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
@@ -1395,7 +1423,8 @@ export default function TeknisiWorkshopPage() {
                         Belum Ada Unit Menunggu di Stall QC
                       </p>
                       <p className="text-xs text-slate-500">
-                        Unit yang selesai tahap Poles &amp; Finishing akan muncul di sini untuk rilis serah terima.
+                        Unit yang selesai tahap Poles &amp; Finishing akan muncul
+                        di sini untuk rilis serah terima.
                       </p>
                     </div>
                   ) : (
@@ -1415,7 +1444,8 @@ export default function TeknisiWorkshopPage() {
                               </span>
                             </div>
                             <p className="text-xs text-slate-600">
-                              Status Saat Ini: <strong>{unit.currentTahap}</strong> • SPK:{' '}
+                              Status Saat Ini:{" "}
+                              <strong>{unit.currentTahap}</strong> • SPK:{" "}
                               {unit.noSPK}
                             </p>
                           </div>
@@ -1427,7 +1457,7 @@ export default function TeknisiWorkshopPage() {
                                 handleConfirmUpdateStage(
                                   unit,
                                   6,
-                                  'Lulus QC 100% (Ketebalan cat, glossmeter & panel gap terverifikasi)'
+                                  "Lulus QC 100% (Ketebalan cat, glossmeter & panel gap terverifikasi)"
                                 )
                               }
                               disabled={submittingProgress}
@@ -1443,7 +1473,6 @@ export default function TeknisiWorkshopPage() {
                   )}
                 </div>
 
-                {/* Riwayat Serah Terima Hari Ini */}
                 {riwayatSelesai.length > 0 && (
                   <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -1477,7 +1506,6 @@ export default function TeknisiWorkshopPage() {
           </main>
         </div>
 
-        {/* Footer */}
         <footer className="bg-white border-t border-slate-200 py-3.5 px-4 sm:px-6 text-[11px] text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p>© 2026 Bengkel Cat Mobil &amp; Body Repair AUTO-D Waru, Sidoarjo.</p>
           <p className="text-[10px] text-slate-400">
@@ -1486,7 +1514,6 @@ export default function TeknisiWorkshopPage() {
         </footer>
       </div>
 
-      {/* Modal Konfirmasi Update Tahap (UC-07) */}
       {updateModalUnit && updateModalUnit.nextStage && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-4">
@@ -1518,7 +1545,7 @@ export default function TeknisiWorkshopPage() {
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Tahap Berikutnya:</span>
                 <span className="font-bold text-blue-700">
-                  {updateModalUnit.nextStage.step}.{' '}
+                  {updateModalUnit.nextStage.step}.{" "}
                   {updateModalUnit.nextStage.tahapLabel} (
                   {updateModalUnit.nextStage.persentase}%)
                 </span>
@@ -1559,8 +1586,8 @@ export default function TeknisiWorkshopPage() {
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
               >
                 {submittingProgress
-                  ? 'Menyimpan...'
-                  : 'Simpan & Sinkronkan ke Pelanggan'}
+                  ? "Menyimpan..."
+                  : "Simpan & Sinkronkan ke Pelanggan"}
               </button>
             </div>
           </div>

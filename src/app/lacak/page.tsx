@@ -15,6 +15,9 @@ import {
   MapPin,
   QrCode,
   Image as ImageIcon,
+  User,
+  Car,
+  Wrench,
 } from "lucide-react";
 
 interface ProgressDbItem {
@@ -39,14 +42,22 @@ interface KerusakanDbItem {
   statusApproval: string;
 }
 
+interface DokumentasiEntry {
+  label: string;
+  url: string;
+}
+
 interface LacakApiResponse {
   source?: string;
+  message?: string;
   kendaraan?: {
     idKendaraan: string;
     noPolisi: string;
     merk: string;
     warna: string;
-    catatanKondisi: string;
+    catatanKondisi: string | null;
+    fotoKondisi: string | null;
+    dokumentasiKondisi: unknown;
     namaPelanggan: string;
     noWhatsApp: string;
   };
@@ -65,6 +76,19 @@ interface LacakApiResponse {
     progressServis: ProgressDbItem[];
   } | null;
 }
+
+const ALUR_TAHAPAN_CAT = [
+  { step: 1, title: "Penerimaan & Cek Kerusakan" },
+  { step: 2, title: "Ketok Magic / Tarik Body" },
+  { step: 3, title: "Dempul / Epoxy" },
+  { step: 4, title: "Amplas (Penggosokan)" },
+  { step: 5, title: "Pembungkusan Kertas (Masking)" },
+  { step: 6, title: "Penyemprotan Cat" },
+  { step: 7, title: "Penyemprotan Pernis" },
+  { step: 8, title: "Pemolesan Compound" },
+  { step: 9, title: "Pemolesan Kit" },
+  { step: 10, title: "Selesai & Siap Diambil" },
+];
 
 function formatRupiah(amount: number): string {
   return new Intl.NumberFormat("id-ID", {
@@ -90,50 +114,279 @@ function formatTanggal(
   }).format(parsed);
 }
 
+function isValidImageSrc(val: unknown): val is string {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("data:image/")
+  );
+}
+
+function parseJsonIfString(input: unknown): unknown {
+  if (typeof input !== "string") return input;
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return input;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return input;
+  }
+}
+
+function extractDokumentasiMasuk(
+  fotoKondisi: string | null | undefined,
+  dokumentasiKondisi: unknown
+): DokumentasiEntry[] {
+  const results: DokumentasiEntry[] = [];
+  const parsedDoc = parseJsonIfString(dokumentasiKondisi);
+
+  if (Array.isArray(parsedDoc)) {
+    parsedDoc.forEach((item, idx) => {
+      if (typeof item === "string" && isValidImageSrc(item)) {
+        results.push({ label: `Kondisi Masuk ${idx + 1}`, url: item });
+      } else if (item && typeof item === "object") {
+        const record = item as Record<string, unknown>;
+        const rawUrl = record.url ?? record.foto ?? record.src ?? record.image;
+        const rawLabel =
+          record.label ??
+          record.judul ??
+          record.keterangan ??
+          `Kondisi Masuk ${idx + 1}`;
+        if (isValidImageSrc(rawUrl)) {
+          results.push({
+            label: String(rawLabel),
+            url: rawUrl,
+          });
+        }
+      }
+    });
+  } else if (parsedDoc && typeof parsedDoc === "object") {
+    Object.entries(parsedDoc as Record<string, unknown>).forEach(
+      ([key, val], idx) => {
+        if (isValidImageSrc(val)) {
+          results.push({
+            label: key || `Kondisi Masuk ${idx + 1}`,
+            url: val,
+          });
+        }
+      }
+    );
+  }
+
+  if (
+    isValidImageSrc(fotoKondisi) &&
+    !results.some((r) => r.url === fotoKondisi)
+  ) {
+    results.unshift({
+      label: "Foto Kondisi Awal Kendaraan",
+      url: fotoKondisi,
+    });
+  }
+
+  return results;
+}
+
+function extractFotoKerusakanTambahan(
+  fotoBukti: string | null | undefined
+): string[] {
+  if (!fotoBukti || typeof fotoBukti !== "string") return [];
+  const parsed = parseJsonIfString(fotoBukti);
+  if (Array.isArray(parsed)) {
+    return parsed.filter((item): item is string => isValidImageSrc(item)).slice(0, 3);
+  }
+  const parts = fotoBukti
+    .split(/[|,\n]/)
+    .map((s) => s.trim())
+    .filter((s) => isValidImageSrc(s));
+  return parts.slice(0, 3);
+}
+
+function resolveCatStageNumber(
+  latestStageText: string,
+  latestPersetujuan: number | undefined,
+  hasOrder: boolean
+): number {
+  if (!hasOrder) return 1;
+  const text = latestStageText.toLowerCase();
+
+  if (
+    text.includes("selesai") ||
+    text.includes("siap ambil") ||
+    text.includes("siap diambil") ||
+    text.includes("bayar") ||
+    text.includes("st-06")
+  ) {
+    return 10;
+  }
+  if (text.includes("kit")) {
+    return 9;
+  }
+  if (text.includes("compound") || text.includes("poles")) {
+    return 8;
+  }
+  if (text.includes("pernis") || text.includes("clear")) {
+    return 7;
+  }
+  if (
+    text.includes("penyemprotan cat") ||
+    text.includes("cat") ||
+    text.includes("oven") ||
+    text.includes("body & cat") ||
+    text.includes("st-04")
+  ) {
+    return 6;
+  }
+  if (
+    text.includes("pembungkusan") ||
+    text.includes("kertas") ||
+    text.includes("masking")
+  ) {
+    return 5;
+  }
+  if (text.includes("amplas") || text.includes("gosok")) {
+    return 4;
+  }
+  if (
+    text.includes("dempul") ||
+    text.includes("epoxy") ||
+    text.includes("perbaikan mesin") ||
+    text.includes("st-03")
+  ) {
+    return 3;
+  }
+  if (
+    text.includes("ketok") ||
+    text.includes("tarik") ||
+    text.includes("pemeriksaan") ||
+    text.includes("st-02")
+  ) {
+    return 2;
+  }
+  if (
+    text.includes("datang") ||
+    text.includes("cek") ||
+    text.includes("antre") ||
+    text.includes("spk") ||
+    text.includes("st-01")
+  ) {
+    return 1;
+  }
+
+  if (typeof latestPersetujuan === "number") {
+    if (latestPersetujuan >= 100) return 10;
+    if (latestPersetujuan >= 90) return 9;
+    if (latestPersetujuan >= 80) return 8;
+    if (latestPersetujuan >= 70) return 7;
+    if (latestPersetujuan >= 60) return 6;
+    if (latestPersetujuan >= 50) return 5;
+    if (latestPersetujuan >= 40) return 4;
+    if (latestPersetujuan >= 30) return 3;
+    if (latestPersetujuan >= 20) return 2;
+  }
+
+  return 1;
+}
+
 function DetailPelacakanContent() {
   const searchParams = useSearchParams();
   const plat = (searchParams.get("plat") || "W 1234 AB").trim();
 
-  const [statusUnit, setStatusUnit] = useState<"proses" | "selesai">("proses");
   const [statusPersetujuan, setStatusPersetujuan] = useState<
     "pending" | "disetujui" | "ditolak"
   >("pending");
   const [dbData, setDbData] = useState<LacakApiResponse | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [lastSyncedStage, setLastSyncedStage] = useState<string>("");
 
-  const loadFromDatabase = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/lacak?plat=${encodeURIComponent(plat)}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const json: LacakApiResponse = await res.json();
-      setDbData(json);
+  const loadFromDatabase = useCallback(
+    async (silent = false) => {
+      try {
+        const res = await fetch(
+          `/api/admin/lacak?plat=${encodeURIComponent(plat)}`,
+          {
+            cache: "no-store",
+          }
+        );
+        const json: LacakApiResponse = await res.json();
 
-      if (json.order?.statusOrder?.toLowerCase().includes("selesai")) {
-        setStatusUnit("selesai");
-      } else if (json.order) {
-        setStatusUnit("proses");
-      }
+        if (!res.ok) {
+          if (!silent) {
+            setErrorNotice(
+              json.message || `Data kendaraan dengan plat "${plat}" tidak ditemukan.`
+            );
+          }
+          return;
+        }
 
-      const addOn = json.order?.kerusakanTambahan?.[0];
-      if (addOn?.statusApproval) {
-        const approvalLower = addOn.statusApproval.toLowerCase();
-        if (approvalLower === "approved" || approvalLower === "disetujui") {
-          setStatusPersetujuan("disetujui");
-        } else if (approvalLower === "rejected" || approvalLower === "ditolak") {
-          setStatusPersetujuan("ditolak");
-        } else {
-          setStatusPersetujuan("pending");
+        setErrorNotice(null);
+
+        const nextLatestTahap =
+          json.order?.progressServis?.[0]?.tahap ||
+          json.order?.statusOrder ||
+          "";
+
+        if (
+          silent &&
+          lastSyncedStage &&
+          nextLatestTahap &&
+          lastSyncedStage !== nextLatestTahap
+        ) {
+          setInfoNotice(
+            `Progres unit ${json.kendaraan?.noPolisi || plat} diperbarui ke: ${nextLatestTahap}`
+          );
+        }
+
+        if (nextLatestTahap) {
+          setLastSyncedStage(nextLatestTahap);
+        }
+
+        setDbData(json);
+
+        const addOn = json.order?.kerusakanTambahan?.[0];
+        if (addOn?.statusApproval) {
+          const approvalLower = addOn.statusApproval.toLowerCase();
+          if (approvalLower === "approved" || approvalLower === "disetujui") {
+            setStatusPersetujuan("disetujui");
+          } else if (
+            approvalLower === "rejected" ||
+            approvalLower === "ditolak"
+          ) {
+            setStatusPersetujuan("ditolak");
+          } else {
+            setStatusPersetujuan("pending");
+          }
+        }
+      } catch {
+        if (!silent) {
+          setErrorNotice("Gagal memuat data pelacakan dari server.");
         }
       }
-    } catch {
-      // Pertahankan tampilan fallback bila terjadi gangguan jaringan
-    }
-  }, [plat]);
+    },
+    [plat, lastSyncedStage]
+  );
 
   useEffect(() => {
-    loadFromDatabase();
+    loadFromDatabase(false);
+
+    const intervalId = window.setInterval(() => {
+      loadFromDatabase(true);
+    }, 5000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadFromDatabase(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [loadFromDatabase]);
 
   const handleUpdatePersetujuan = async (
@@ -152,103 +405,84 @@ function DetailPelacakanContent() {
           statusApproval: nextStatus === "disetujui" ? "approved" : "rejected",
         }),
       });
+      await loadFromDatabase(true);
     } catch {
       // Abaikan error jaringan non-blocking
     }
   };
 
-  const kendaraanMerk = dbData?.kendaraan?.merk || "Toyota Avanza Veloz 1.5 AT";
-  const kendaraanWarna = dbData?.kendaraan?.warna || "Hitam Metalik (Kode 209)";
+  const namaPelanggan = dbData?.kendaraan?.namaPelanggan || "Pelanggan Bengkel";
+  const noTelepon = dbData?.kendaraan?.noWhatsApp || "-";
+  const noPolisi = dbData?.kendaraan?.noPolisi || plat;
+  const kendaraanMerk = dbData?.kendaraan?.merk || "Kendaraan Pelanggan";
+  const kendaraanWarna = dbData?.kendaraan?.warna || "-";
   const serviceAdvisor =
-    dbData?.order?.spkDigital?.serviceAdvisor || "Budi Santoso";
-  const noSpk = dbData?.order?.spkDigital?.noSPK || "AD-WRU-2610-104";
+    dbData?.order?.spkDigital?.serviceAdvisor || "Admin Bengkel";
+  const noSpk = dbData?.order?.spkDigital?.noSPK || "-";
   const targetSelesaiLabel = formatTanggal(
     dbData?.order?.targetSelesai,
-    "15 Okt 2026 • 16:00 WIB"
+    "Menunggu jadwal estimasi"
   );
-  const tanggalMasukLabel = formatTanggal(
-    dbData?.order?.tanggalMasuk,
-    "10 Okt 2026"
-  );
+  const tanggalMasukLabel = formatTanggal(dbData?.order?.tanggalMasuk, "-");
 
-  const paketRingkasan =
+  const ringkasanMasalah =
     dbData?.order?.panelPerbaikan && dbData.order.panelPerbaikan.length > 0
       ? dbData.order.panelPerbaikan
           .map((p) => `${p.namaPanel} (${p.jenisTindakan})`)
           .join(", ")
-      : "Paket: Cat Clean Panel, Pintu, & Bumper Depan";
+      : dbData?.kendaraan?.catatanKondisi || "Pemeriksaan & perbaikan bodi";
 
-  const latestStageText = (
-    dbData?.order?.progressServis?.[0]?.tahap ||
-    dbData?.order?.statusOrder ||
-    ""
-  ).toLowerCase();
+  const latestProgressItem = dbData?.order?.progressServis?.[0];
+  const latestStageText =
+    latestProgressItem?.tahap || dbData?.order?.statusOrder || "";
 
-  const currentStageNum = (() => {
-    if (!dbData?.order) return 4;
-    if (
-      latestStageText.includes("qc") ||
-      latestStageText.includes("handover") ||
-      latestStageText.includes("selesai")
-    ) {
-      return 6;
-    }
-    if (
-      latestStageText.includes("poles") ||
-      latestStageText.includes("detailing")
-    ) {
-      return 5;
-    }
-    if (latestStageText.includes("oven") || latestStageText.includes("cat")) {
-      return 4;
-    }
-    if (
-      latestStageText.includes("dempul") ||
-      latestStageText.includes("primer")
-    ) {
-      return 3;
-    }
-    if (
-      latestStageText.includes("ketok") ||
-      latestStageText.includes("tarik")
-    ) {
-      return 2;
-    }
-    return 1;
-  })();
+  const currentStageNum = resolveCatStageNumber(
+    latestStageText,
+    latestProgressItem?.persetujuan,
+    Boolean(dbData?.order)
+  );
 
-  const addOnItem = dbData?.order?.kerusakanTambahan?.[0];
-  const temuanJudul =
-    addOnItem?.deskripsi ||
-    "Teknisi menemukan bracket bumper depan patah saat pembongkaran bodi";
-  const temuanFoto =
-    addOnItem?.fotoBukti &&
-    (addOnItem.fotoBukti.startsWith("http") ||
-      addOnItem.fotoBukti.startsWith("data:image/"))
-      ? addOnItem.fotoBukti
-      : null;
+  const activeStageTitle =
+    ALUR_TAHAPAN_CAT.find((item) => item.step === currentStageNum)?.title ||
+    ALUR_TAHAPAN_CAT[0].title;
+
+  const isSiapDiambil =
+    currentStageNum === 10 ||
+    (dbData?.order?.statusOrder || "").toLowerCase().includes("siap") ||
+    (dbData?.order?.statusOrder || "").toLowerCase().includes("selesai");
+
+  const dokumentasiMasukList = extractDokumentasiMasuk(
+    dbData?.kendaraan?.fotoKondisi,
+    dbData?.kendaraan?.dokumentasiKondisi
+  );
+
+  const progressList = dbData?.order?.progressServis || [];
+  const kerusakanTambahanList = dbData?.order?.kerusakanTambahan || [];
+  const addOnItem = kerusakanTambahanList[0];
+  const adaKerusakanTambahan = kerusakanTambahanList.length > 0;
+
+  const fotoKerusakanKetigaSlot = extractFotoKerusakanTambahan(
+    addOnItem?.fotoBukti
+  );
+
   const biayaTambahanDb =
     typeof addOnItem?.estimasiBiaya === "number" && addOnItem.estimasiBiaya > 0
       ? addOnItem.estimasiBiaya
-      : 150000;
+      : 0;
 
   const subtotalSpkAwal =
     typeof dbData?.order?.totalEstimasi === "number" &&
     dbData.order.totalEstimasi > 0
       ? dbData.order.totalEstimasi
-      : 1100000;
+      : 0;
   const biayaPenyesuaianSelesai =
     statusPersetujuan === "disetujui" ? biayaTambahanDb : 0;
   const totalAkhirTagihan = subtotalSpkAwal + biayaPenyesuaianSelesai;
 
-  const stagesProses = [
-    { no: 1, title: "1. Penerimaan & SPK" },
-    { no: 2, title: "2. Ketok & Tarik Bodi" },
-    { no: 3, title: "3. Dempul & Epoxy" },
-    { no: 4, title: "4. Pengecatan & Clear" },
-    { no: 5, title: "5. Poles & Finishing" },
-    { no: 6, title: "6. QC & Siap Ambil" },
-  ];
+  const waHref =
+    noTelepon && noTelepon !== "-"
+      ? `https://wa.me/${noTelepon.replace(/\D/g, "")}`
+      : "https://wa.me/6281234567890";
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
@@ -272,45 +506,30 @@ function DetailPelacakanContent() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <div className="hidden md:flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-            <span className="text-[10px] text-slate-500 font-semibold whitespace-nowrap">
-              Simulasi Status Teknisi:
-            </span>
+        <a
+          href={waHref}
+          target="_blank"
+          rel="noreferrer"
+          className="hidden sm:flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow transition whitespace-nowrap shrink-0"
+        >
+          <Phone className="w-3.5 h-3.5" /> WhatsApp Advisor
+        </a>
+      </header>
+
+      {errorNotice && (
+        <div className="max-w-6xl w-full mx-auto px-3 sm:px-4 pt-4">
+          <div className="bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold px-4 py-3 rounded-xl flex items-center justify-between gap-2">
+            <span>{errorNotice}</span>
             <button
               type="button"
-              onClick={() => setStatusUnit("proses")}
-              className={`text-[10px] px-2 py-1 rounded-lg font-bold transition whitespace-nowrap cursor-pointer ${
-                statusUnit === "proses"
-                  ? "bg-amber-500 text-white shadow"
-                  : "text-slate-600 hover:bg-slate-200"
-              }`}
+              onClick={() => setErrorNotice(null)}
+              className="text-rose-700 hover:underline cursor-pointer"
             >
-              Dalam Pengerjaan
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusUnit("selesai")}
-              className={`text-[10px] px-2 py-1 rounded-lg font-bold transition whitespace-nowrap cursor-pointer ${
-                statusUnit === "selesai"
-                  ? "bg-emerald-600 text-white shadow"
-                  : "text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              Siap Ambil (Tahap 6)
+              Tutup
             </button>
           </div>
-
-          <a
-            href="https://wa.me/6281234567890"
-            target="_blank"
-            rel="noreferrer"
-            className="hidden sm:flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow transition whitespace-nowrap"
-          >
-            <Phone className="w-3.5 h-3.5" /> WhatsApp Advisor
-          </a>
         </div>
-      </header>
+      )}
 
       {infoNotice && (
         <div className="max-w-6xl w-full mx-auto px-3 sm:px-4 pt-4">
@@ -329,283 +548,275 @@ function DetailPelacakanContent() {
 
       {/* Konten Utama */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4 sm:space-y-6">
-        {statusUnit === "proses" && (
-          <>
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-slate-100 pb-4 sm:pb-5">
-                <div>
-                  <div className="flex items-center gap-2.5 mb-1 flex-wrap">
-                    <span className="bg-slate-900 text-white font-mono text-xs sm:text-sm px-3 py-1 rounded-lg font-bold">
-                      {dbData?.kendaraan?.noPolisi || plat}
-                    </span>
-                    <h2 className="text-base sm:text-xl font-bold text-slate-900">
-                      {kendaraanMerk}
-                    </h2>
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-slate-500">
-                    {paketRingkasan}
-                  </p>
-                </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1 self-stretch sm:self-auto">
-                  <p className="text-slate-500 text-[10px] sm:text-xs">
-                    Target Selesai Estimasi:
-                  </p>
-                  <p className="font-bold text-slate-800 flex items-center gap-1.5 text-xs sm:text-sm">
-                    <Clock className="w-4 h-4 text-blue-600 shrink-0" />{" "}
-                    {targetSelesaiLabel}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pt-3 sm:pt-4 text-xs text-slate-600 gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                  <span>
-                    Service Advisor:{" "}
-                    <strong className="text-slate-800">{serviceAdvisor}</strong>
-                  </span>
-                </div>
-                <a
-                  href="https://wa.me/6281234567890"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-blue-600 font-semibold hover:underline flex items-center gap-1"
+        {/* 1. IDENTITAS PELANGGAN, PLAT & MASALAH */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="bg-slate-900 text-white font-mono text-xs sm:text-sm px-3 py-1 rounded-lg font-bold">
+                  {noPolisi}
+                </span>
+                <h2 className="text-base sm:text-xl font-bold text-slate-900">
+                  {kendaraanMerk}
+                </h2>
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                    isSiapDiambil
+                      ? "bg-emerald-600 text-white"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
                 >
-                  <Phone className="w-3.5 h-3.5" /> 0812-3456-7890
-                </a>
+                  {isSiapDiambil ? "Siap Diambil" : "Dalam Pengerjaan"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Warna: {kendaraanWarna}
+                {noSpk !== "-" ? ` • No. SPK: ${noSpk}` : ""}
+              </p>
+            </div>
+
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1 self-stretch sm:self-auto">
+              <p className="text-slate-500 text-[10px] sm:text-xs">
+                Target Selesai Estimasi:
+              </p>
+              <p className="font-bold text-slate-800 flex items-center gap-1.5 text-xs sm:text-sm">
+                <Clock className="w-4 h-4 text-blue-600 shrink-0" />{" "}
+                {targetSelesaiLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-start gap-2.5">
+              <User className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase">
+                  Nama Pelanggan
+                </p>
+                <p className="font-bold text-slate-800 truncate">
+                  {namaPelanggan}
+                </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6">
-              <h3 className="font-bold text-slate-900 text-sm sm:text-base mb-4 sm:mb-6">
-                Alur Tahapan Pengerjaan Unit
+            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-start gap-2.5">
+              <Phone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase">
+                  Nomor Telepon / WhatsApp
+                </p>
+                <p className="font-bold text-slate-800 truncate">{noTelepon}</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-start gap-2.5">
+              <Car className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase">
+                  Masalah / Lingkup Perbaikan
+                </p>
+                <p className="font-semibold text-slate-800">
+                  {ringkasanMasalah}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pt-2 text-xs text-slate-600 gap-2 border-t border-slate-100">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+              <span>
+                Service Advisor:{" "}
+                <strong className="text-slate-800">{serviceAdvisor}</strong>
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Tanggal Masuk:{" "}
+              <strong className="text-slate-700">{tanggalMasukLabel}</strong>
+            </span>
+          </div>
+        </section>
+
+        {/* 2. ALUR TAHAPAN PENGERJAAN CAT */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6 flex-wrap">
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                Alur Tahapan Pengerjaan Cat
               </h3>
+              <p className="text-[11px] text-slate-500">
+                Urutan proses pengecatan &amp; bodi bengkel dari penerimaan hingga
+                siap diambil.
+              </p>
+            </div>
+            <span className="text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1 rounded-full">
+              Tahap {currentStageNum} / 10 • {activeStageTitle}
+            </span>
+          </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                {stagesProses.map((st) => {
-                  const isDone = st.no < currentStageNum;
-                  const isCurrent = st.no === currentStageNum;
-                  return (
-                    <div
-                      key={st.no}
-                      className={`p-3 rounded-xl text-center space-y-1 border ${
-                        isCurrent
-                          ? "bg-amber-50 border-2 border-amber-400 shadow-sm"
-                          : isDone
-                            ? "bg-blue-50/70 border-blue-200"
-                            : "bg-slate-50 border-slate-200 opacity-60"
-                      }`}
-                    >
-                      <div
-                        className={`w-6 h-6 rounded-full flex items-center justify-center mx-auto text-[10px] font-bold ${
-                          isCurrent
-                            ? "bg-amber-500 text-white animate-pulse"
-                            : isDone
-                              ? "bg-blue-600 text-white"
-                              : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {isDone ? "✓" : st.no}
-                      </div>
-                      <h4
-                        className={`text-[11px] font-bold leading-tight ${
-                          isCurrent
-                            ? "text-slate-900"
-                            : isDone
-                              ? "text-slate-800"
-                              : "text-slate-600"
-                        }`}
-                      >
-                        {st.title}
-                      </h4>
-                      <p
-                        className={`text-[9px] ${
-                          isCurrent
-                            ? "text-amber-700 font-semibold"
-                            : isDone
-                              ? "text-slate-500"
-                              : "text-slate-400"
-                        }`}
-                      >
-                        {isDone
-                          ? "Selesai"
-                          : isCurrent
-                            ? "Dikerjakan"
-                            : "Menunggu"}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+            {ALUR_TAHAPAN_CAT.map((st) => {
+              const isDone = st.step < currentStageNum;
+              const isCurrent = st.step === currentStageNum;
+              return (
+                <div
+                  key={st.step}
+                  className={`p-3 rounded-xl text-center space-y-1 border ${
+                    isCurrent
+                      ? "bg-amber-50 border-2 border-amber-400 shadow-sm"
+                      : isDone
+                        ? "bg-blue-50/70 border-blue-200"
+                        : "bg-slate-50 border-slate-200 opacity-60"
+                  }`}
+                >
+                  <div
+                    className={`w-6 h-6 rounded-full flex items-center justify-center mx-auto text-[10px] font-bold ${
+                      isCurrent
+                        ? "bg-amber-500 text-white animate-pulse"
+                        : isDone
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    {isDone ? "✓" : st.step}
+                  </div>
+                  <h4
+                    className={`text-[11px] font-bold leading-tight ${
+                      isCurrent
+                        ? "text-slate-900"
+                        : isDone
+                          ? "text-slate-800"
+                          : "text-slate-600"
+                    }`}
+                  >
+                    {st.step}. {st.title}
+                  </h4>
+                  <p
+                    className={`text-[9px] ${
+                      isCurrent
+                        ? "text-amber-700 font-semibold"
+                        : isDone
+                          ? "text-slate-500"
+                          : "text-slate-400"
+                    }`}
+                  >
+                    {isDone
+                      ? "Selesai"
+                      : isCurrent
+                        ? "Dikerjakan"
+                        : "Menunggu"}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 3. DOKUMENTASI VISUAL KONDISI MASUK (OLEH ADMINISTRASI) */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6 space-y-4">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+              Dokumentasi Visual Kondisi Masuk (Oleh Administrasi)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Catatan kondisi awal: {dbData?.kendaraan?.catatanKondisi || "-"}
+            </p>
+          </div>
+
+          {dokumentasiMasukList.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+              {dokumentasiMasukList.map((doc, idx) => (
+                <div
+                  key={`${doc.label}-${idx}`}
+                  className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2"
+                >
+                  <img
+                    src={doc.url}
+                    alt={doc.label}
+                    className="h-32 w-full object-cover rounded-lg bg-slate-200"
+                  />
+                  <p className="text-xs font-bold text-slate-800">{doc.label}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="bg-slate-50 rounded-xl p-5 border border-dashed border-slate-200 text-center text-xs text-slate-500 space-y-1">
+              <ImageIcon className="w-6 h-6 text-slate-400 mx-auto" />
+              <p className="font-semibold text-slate-700">
+                Belum ada foto dokumentasi kondisi masuk dari administrasi
+              </p>
+              <p className="text-[11px]">
+                Foto kondisi kendaraan saat diterima akan tampil di bagian ini.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* 4 & 5. CARD TERPADU: DOKUMENTASI PEKERJAAN TERKINI & LAPORAN TEMUAN KERUSAKAN (OLEH TEKNISI LAPANGAN) */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm sm:text-base flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  Dokumentasi Pekerjaan Terkini &amp; Laporan Temuan Kerusakan
+                  (Oleh Teknisi Lapangan)
+                </span>
+              </h3>
+              <p className="text-xs text-slate-500">
+                Keterangan progres pengerjaan dan catatan temuan kerusakan dari
+                teknisi lapangan.
+              </p>
             </div>
 
-            <div
-              className={`rounded-2xl shadow-sm border p-4 sm:p-6 space-y-4 sm:space-y-5 transition-all duration-300 ${
-                statusPersetujuan === "disetujui"
-                  ? "bg-blue-50/30 border-blue-200"
-                  : statusPersetujuan === "ditolak"
-                    ? "bg-slate-100 border-slate-300"
-                    : "bg-white border-slate-100"
+            <span
+              className={`text-[11px] font-bold px-3 py-1 rounded-full self-start sm:self-auto ${
+                adaKerusakanTambahan
+                  ? "bg-amber-100 text-amber-800 border border-amber-200"
+                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
               }`}
             >
-              {statusPersetujuan === "disetujui" && (
-                <div className="flex items-center justify-between gap-2 text-blue-900 bg-blue-100 p-3.5 rounded-xl border border-blue-300 text-xs font-bold">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-blue-700 shrink-0" />
-                    <span>
-                      PERBAIKAN TAMBAHAN TELAH DISETUJUI PELANGGAN (ACC)
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-normal text-blue-700 hidden sm:inline">
-                    Konfirmasi digital berhasil dikirim
-                  </span>
-                </div>
-              )}
+              {adaKerusakanTambahan
+                ? "Ada Temuan Kerusakan Tambahan"
+                : "Tidak Ada Kerusakan Tambahan"}
+            </span>
+          </div>
 
-              {statusPersetujuan === "ditolak" && (
-                <div className="flex items-center justify-between gap-2 text-slate-800 bg-slate-200 p-3.5 rounded-xl border border-slate-300 text-xs font-bold">
-                  <div className="flex items-center gap-2">
-                    <XCircle className="w-5 h-5 text-slate-600 shrink-0" />
-                    <span>
-                      PERBAIKAN TAMBAHAN DITOLAK (DILANJUTKAN SESUAI SPK AWAL)
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-normal text-slate-600 hidden sm:inline">
-                    Keputusan dicatat oleh sistem
-                  </span>
-                </div>
-              )}
+          <div className="space-y-3">
+            <h4 className="font-bold text-slate-800 text-xs sm:text-sm">
+              Dokumentasi Progres Pekerjaan
+            </h4>
 
-              {statusPersetujuan === "pending" && (
-                <div className="flex items-center gap-2 text-amber-800 bg-amber-50 p-3 rounded-xl border border-amber-200 text-xs font-semibold">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    Persetujuan Perbaikan Tambahan Dibutuhkan (Action Required)
-                  </span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 items-center">
-                <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 text-center space-y-2">
-                  {temuanFoto ? (
-                    <img
-                      src={temuanFoto}
-                      alt="Foto Kerusakan Temuan"
-                      className="h-32 sm:h-36 w-full object-cover rounded-lg"
-                    />
-                  ) : (
-                    <div className="h-32 sm:h-36 bg-slate-200 rounded-lg flex flex-col items-center justify-center text-xs text-slate-500 font-mono gap-1">
-                      <ImageIcon className="w-6 h-6 text-slate-400" />
-                      <span>[Foto Kerusakan Temuan]</span>
+            {progressList.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                {progressList.slice(0, 3).map((prog, idx) => (
+                  <div
+                    key={prog.idProgres}
+                    className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2"
+                  >
+                    <div className="h-28 sm:h-32 bg-slate-200 rounded-lg flex flex-col items-center justify-center text-xs text-slate-600 font-mono px-2 text-center">
+                      <span>[Log Progres #{idx + 1}]</span>
+                      <span className="text-[11px] font-sans font-semibold mt-1">
+                        {prog.persetujuan}% Selesai
+                      </span>
                     </div>
-                  )}
-                  <p className="text-xs font-bold text-slate-800">
-                    Bracket Pengunci Kanan Patah &amp; Retak
-                  </p>
-                </div>
-
-                <div className="md:col-span-2 space-y-2 text-xs sm:text-sm text-slate-700 leading-relaxed">
-                  <h4 className="font-bold text-slate-900 text-sm sm:text-base">
-                    {temuanJudul}
-                  </h4>
-                  <p className="text-slate-600 text-xs sm:text-sm">
-                    {statusPersetujuan === "ditolak"
-                      ? "Pelanggan memilih untuk tidak mengambil perbaikan bracket bumper. Pengerjaan bengkel tetap dilanjutkan fokus pada perbaikan bodi dan pengecatan oven sesuai perjanjian SPK awal tanpa tambahan biaya."
-                      : "Bracket pengunci sisi kanan telah retak dan kehilangan elastisitas penahan. Diperlukan penggantian klip orisinil dan pengelasan plastik presisi agar bumper terpasang rapat dan tidak renggang pasca proses pengerjaan oven."}
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-200/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <div className="space-y-0.5">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    {statusPersetujuan === "ditolak"
-                      ? "Biaya Tambahan"
-                      : "Estimasi Tambahan Komponen"}
-                  </span>
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                      {statusPersetujuan === "ditolak"
-                        ? "Rp 0"
-                        : formatRupiah(biayaTambahanDb)}
-                    </span>
-                    <span className="text-[11px] sm:text-xs font-medium text-slate-600">
-                      {statusPersetujuan === "ditolak"
-                        ? "(Sesuai SPK Awal)"
-                        : "(Klip Orisinil + Jasa Pasang)"}
-                    </span>
+                    <p className="text-xs font-bold text-slate-800">
+                      {prog.tahap}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {formatTanggal(prog.waktuUpdate, "-")}
+                    </p>
                   </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch gap-2 w-full sm:w-auto">
-                  {statusPersetujuan === "pending" ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleUpdatePersetujuan("ditolak")}
-                        className="px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl transition shadow-sm text-center cursor-pointer"
-                      >
-                        Tolak (Sesuai SPK Awal)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleUpdatePersetujuan("disetujui")}
-                        className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow transition text-center cursor-pointer"
-                      >
-                        Setujui Perbaikan (ADD)
-                      </button>
-                    </>
-                  ) : (
-                    <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
-                      <div
-                        className={`w-full sm:w-auto text-xs font-bold px-4 py-2.5 rounded-xl flex items-center justify-center gap-2 ${
-                          statusPersetujuan === "disetujui"
-                            ? "bg-blue-600 text-white shadow"
-                            : "bg-slate-800 text-white shadow"
-                        }`}
-                      >
-                        {statusPersetujuan === "disetujui" ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <XCircle className="w-4 h-4 shrink-0" />
-                        )}
-                        <span>
-                          {statusPersetujuan === "disetujui"
-                            ? "Perbaikan Disetujui (ACC)"
-                            : "Dilanjutkan Sesuai SPK Awal"}
-                        </span>
-                      </div>
-
-                      {statusPersetujuan === "disetujui" && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInfoNotice(
-                              `Lembar persetujuan digital SPK ${noSpk} siap diunduh dari Front Office.`
-                            )
-                          }
-                          className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" /> Unduh PDF
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                ))}
               </div>
-            </div>
-
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6 space-y-4">
-              <h4 className="font-bold text-slate-900 text-sm sm:text-base">
-                Dokumentasi Pekerjaan Terkini (Oleh Teknisi Lapangan)
-              </h4>
+            ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
                   <div className="h-28 sm:h-32 bg-slate-200 rounded-lg flex items-center justify-center text-xs text-slate-500 font-mono">
                     [Foto 1]
                   </div>
                   <p className="text-xs font-bold text-slate-800">
-                    Hasil polesan dempul halus
+                    Menunggu dokumentasi teknisi lapangan
                   </p>
                 </div>
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
@@ -613,7 +824,7 @@ function DetailPelacakanContent() {
                     [Foto 2]
                   </div>
                   <p className="text-xs font-bold text-slate-800">
-                    Proses masuk oven pengecatan
+                    Pembaruan tahap pengerjaan
                   </p>
                 </div>
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
@@ -621,233 +832,250 @@ function DetailPelacakanContent() {
                     [Foto 3]
                   </div>
                   <p className="text-xs font-bold text-slate-800">
-                    Aplikasi basecoat hitam
+                    Inspeksi &amp; penyelesaian unit
                   </p>
                 </div>
               </div>
-            </div>
-          </>
-        )}
+            )}
+          </div>
 
-        {statusUnit === "selesai" && (
-          <>
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
-                <div>
-                  <div className="flex items-center gap-2.5 mb-1 flex-wrap">
-                    <span className="bg-slate-900 text-white font-mono text-xs sm:text-sm px-3.5 py-1 rounded-lg font-bold">
-                      {dbData?.kendaraan?.noPolisi || plat} SIDOARJO
-                    </span>
-                    <span className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2.5 py-1 rounded-md">
-                      SPK RESMI
-                    </span>
-                    <h2 className="text-base sm:text-xl font-bold text-slate-900">
-                      {kendaraanMerk}
-                    </h2>
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-slate-500">
-                    Warna: {kendaraanWarna} • Standar Cat: Spies Hecker
-                    Polyurethane
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl border bg-emerald-50/70 border-emerald-200 flex flex-col justify-between gap-1">
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500">
-                      STATUS UNIT
-                    </span>
-                    <span className="text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1 bg-emerald-600 text-white">
-                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                      Siap Ambil
-                    </span>
-                  </div>
-                  <p className="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-1.5 pt-1">
-                    <Clock className="w-4 h-4 text-slate-600 shrink-0" />{" "}
-                    {targetSelesaiLabel}
-                  </p>
-                  <div className="text-[10px] text-slate-500 flex items-center justify-between gap-4 pt-1 border-t border-slate-200/60">
-                    <span>
-                      Lokasi Pengambilan: Front Office Bengkel AUTO-D Waru
-                    </span>
-                    <span className="font-bold text-emerald-700">
-                      Lulus QC 100%
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 text-xs text-slate-600">
-                <div>
-                  <p className="text-[10px] text-slate-400">SERVICE ADVISOR</p>
-                  <p className="font-bold text-slate-800">
-                    {serviceAdvisor} (SA-04)
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">NOMOR SPK</p>
-                  <p className="font-bold text-slate-800">{noSpk}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">TANGGAL MASUK</p>
-                  <p className="font-bold text-slate-800">
-                    {tanggalMasukLabel}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-400">MASA GARANSI</p>
-                  <p className="font-bold text-emerald-600">
-                    6 Bulan (Aktif)
-                  </p>
-                </div>
-              </div>
+          {/* Keterangan Laporan Temuan Kerusakan (Hanya menampilkan 3 foto bukti bila ada temuan kerusakan) */}
+          <div className="pt-4 border-t border-slate-200 space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h4 className="font-bold text-slate-800 text-xs sm:text-sm">
+                Keterangan Laporan Temuan Kerusakan
+              </h4>
+              {adaKerusakanTambahan && statusPersetujuan === "pending" && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  Menunggu Konfirmasi Pelanggan
+                </span>
+              )}
             </div>
 
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 sm:p-6">
-              <div className="flex items-center justify-between mb-4 sm:mb-6">
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  Alur Tahapan Reparasi Bodi &amp; Cat
-                </h3>
-                <span className="text-xs font-bold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
-                  6 / 6 TAHAP TERPENUHI
+            {adaKerusakanTambahan && addOnItem ? (
+              <div className="space-y-4">
+                <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-1">
+                  <p className="text-[10px] font-bold text-slate-400 uppercase">
+                    Keterangan Laporan Kerusakan
+                  </p>
+                  <p className="text-xs sm:text-sm font-bold text-slate-900">
+                    {addOnItem.deskripsi}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                  {[0, 1, 2].map((slotIndex) => {
+                    const fotoUrl = fotoKerusakanKetigaSlot[slotIndex] || null;
+                    return (
+                      <div
+                        key={`temuan-slot-${slotIndex}`}
+                        className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2"
+                      >
+                        {fotoUrl ? (
+                          <img
+                            src={fotoUrl}
+                            alt={`Bukti Temuan Kerusakan ${slotIndex + 1}`}
+                            className="h-32 w-full object-cover rounded-lg bg-slate-200"
+                          />
+                        ) : (
+                          <div className="h-32 bg-slate-200/80 rounded-lg flex flex-col items-center justify-center text-xs text-slate-500 font-mono gap-1">
+                            <ImageIcon className="w-5 h-5 text-slate-400" />
+                            <span>[Foto Temuan {slotIndex + 1}]</span>
+                          </div>
+                        )}
+                        <p className="text-xs font-bold text-slate-800">
+                          Bukti Kerusakan #{slotIndex + 1}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      {statusPersetujuan === "ditolak"
+                        ? "Biaya Tambahan"
+                        : "Estimasi Tambahan Komponen"}
+                    </span>
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="text-xl sm:text-2xl font-extrabold text-slate-900">
+                        {statusPersetujuan === "ditolak"
+                          ? "Rp 0"
+                          : formatRupiah(biayaTambahanDb)}
+                      </span>
+                      <span className="text-[11px] sm:text-xs font-medium text-slate-600">
+                        {statusPersetujuan === "ditolak"
+                          ? "(Sesuai SPK Awal)"
+                          : "(Estimasi Temuan Teknisi)"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch gap-2 w-full sm:w-auto">
+                    {statusPersetujuan === "pending" ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdatePersetujuan("ditolak")}
+                          className="px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl transition shadow-sm text-center cursor-pointer"
+                        >
+                          Tolak (Sesuai SPK Awal)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdatePersetujuan("disetujui")}
+                          className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow transition text-center cursor-pointer"
+                        >
+                          Setujui Perbaikan (ADD)
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
+                        <div
+                          className={`w-full sm:w-auto text-xs font-bold px-4 py-2.5 rounded-xl flex items-center justify-center gap-2 ${
+                            statusPersetujuan === "disetujui"
+                              ? "bg-blue-600 text-white shadow"
+                              : "bg-slate-800 text-white shadow"
+                          }`}
+                        >
+                          {statusPersetujuan === "disetujui" ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <XCircle className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>
+                            {statusPersetujuan === "disetujui"
+                              ? "Perbaikan Disetujui (ACC)"
+                              : "Dilanjutkan Sesuai SPK Awal"}
+                          </span>
+                        </div>
+
+                        {statusPersetujuan === "disetujui" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInfoNotice(
+                                `Lembar persetujuan digital SPK ${noSpk} siap diunduh dari Front Office.`
+                              )
+                            }
+                            className="w-full sm:w-auto px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Unduh PDF
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-xs text-slate-600">
+                Tidak ada keterangan laporan kerusakan dari teknisi lapangan.
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Ringkasan E-Warranty & Tagihan saat Unit Siap Diambil */}
+        {isSiapDiambil && (
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />{" "}
+                  Sertifikat Elektronik Garansi Cat (E-Warranty)
+                </h4>
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2.5 py-1 rounded-md">
+                  GARANSI 6 BULAN AKTIF
                 </span>
               </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                {stagesProses.map((st) => (
-                  <div
-                    key={st.no}
-                    className={`p-3 rounded-xl text-center space-y-1 border ${
-                      st.no === 6
-                        ? "bg-slate-900 text-white border-2 border-emerald-400 shadow-md"
-                        : "bg-blue-50/70 border-blue-200"
-                    }`}
-                  >
-                    <div
-                      className={`w-6 h-6 rounded-full flex items-center justify-center mx-auto text-[10px] font-bold ${
-                        st.no === 6
-                          ? "bg-emerald-500 text-white"
-                          : "bg-blue-600 text-white"
-                      }`}
-                    >
-                      ✓
-                    </div>
-                    <h4
-                      className={`text-[11px] font-bold leading-tight ${
-                        st.no === 6 ? "text-white" : "text-slate-800"
-                      }`}
-                    >
-                      {st.title}
-                    </h4>
-                    <p
-                      className={`text-[9px] ${
-                        st.no === 6
-                          ? "text-emerald-400 font-bold"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      {st.no === 6 ? "SIAP AMBIL" : "Selesai"}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-emerald-600" />{" "}
-                    Sertifikat Elektronik Garansi Cat (E-Warranty)
-                  </h4>
-                  <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2.5 py-1 rounded-md">
-                    GARANSI 6 BULAN AKTIF
-                  </span>
-                </div>
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="text-[10px] font-bold text-slate-400">
-                      NO. REGISTRASI GARANSI:
-                    </p>
-                    <p className="font-mono font-bold text-slate-800 text-sm">
-                      E-WAR/2610/0104-VELOZ
-                    </p>
-                    <p className="text-[11px] text-slate-600 leading-relaxed pt-1">
-                      Menjamin kilap cat, ketahanan anti-retak, dan bebas belang
-                      (color matching 100%).
-                    </p>
-                  </div>
-                  <div className="bg-white p-2 rounded-lg border border-slate-300 shrink-0 text-center">
-                    <QrCode className="w-16 h-16 text-slate-800 mx-auto" />
-                    <span className="text-[9px] text-slate-400 font-mono">
-                      SCAN VALIDASI
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h4 className="font-bold text-slate-900 text-sm">
-                    Rincian Pelunasan &amp; Pengambilan Unit
-                  </h4>
-                  <span className="text-[10px] bg-emerald-600 text-white font-bold px-3 py-1 rounded-md">
-                    LUNAS
-                  </span>
-                </div>
-                <div className="space-y-2 text-xs text-slate-600">
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span>Subtotal SPK Awal (3 Panel Bodi &amp; Oven)</span>
-                    <span className="font-semibold text-slate-800">
-                      {formatRupiah(subtotalSpkAwal)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span>Penyesuaian Kerusakan Disetujui (ACC)</span>
-                    <span className="font-semibold text-slate-800">
-                      {formatRupiah(biayaPenyesuaianSelesai)}
-                    </span>
-                  </div>
-                </div>
-                <div className="bg-slate-900 text-white p-4 rounded-xl flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] text-slate-400 uppercase tracking-wider">
-                      TOTAL AKHIR TAGIHAN
-                    </p>
-                    <p className="text-xs text-emerald-400 font-medium">
-                      ✔ Sudah Terbayar Lunas
-                    </p>
-                  </div>
-                  <p className="text-2xl font-extrabold">
-                    {formatRupiah(totalAkhirTagihan)}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold text-slate-400">
+                    NO. REGISTRASI GARANSI:
+                  </p>
+                  <p className="font-mono font-bold text-slate-800 text-sm">
+                    {noSpk !== "-" ? `E-WAR/${noSpk}` : "E-WAR/AUTO-D"}
+                  </p>
+                  <p className="text-[11px] text-slate-600 leading-relaxed pt-1">
+                    Menjamin kilap cat, ketahanan anti-retak, dan kesesuaian warna
+                    sesuai standar bengkel.
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setInfoNotice(
-                        `E-Kwitansi untuk SPK ${noSpk} siap diambil di kasir / Front Office.`
-                      )
-                    }
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-2 shadow cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" /> Unduh E-Kwitansi
-                  </button>
-                  <a
-                    href="https://maps.google.com"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-2 text-center"
-                  >
-                    <MapPin className="w-4 h-4 text-rose-500" /> Rute Bengkel
-                  </a>
+                <div className="bg-white p-2 rounded-lg border border-slate-300 shrink-0 text-center">
+                  <QrCode className="w-16 h-16 text-slate-800 mx-auto" />
+                  <span className="text-[9px] text-slate-400 font-mono">
+                    SCAN VALIDASI
+                  </span>
                 </div>
               </div>
             </div>
-          </>
+
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h4 className="font-bold text-slate-900 text-sm">
+                  Rincian Tagihan &amp; Pengambilan Unit
+                </h4>
+                <span className="text-[10px] bg-emerald-600 text-white font-bold px-3 py-1 rounded-md">
+                  SIAP DIAMBIL
+                </span>
+              </div>
+              <div className="space-y-2 text-xs text-slate-600">
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span>Subtotal SPK Awal</span>
+                  <span className="font-semibold text-slate-800">
+                    {formatRupiah(subtotalSpkAwal)}
+                  </span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span>Penyesuaian Kerusakan Disetujui (ACC)</span>
+                  <span className="font-semibold text-slate-800">
+                    {formatRupiah(biayaPenyesuaianSelesai)}
+                  </span>
+                </div>
+              </div>
+              <div className="bg-slate-900 text-white p-4 rounded-xl flex items-center justify-between">
+                <div>
+                  <p className="text-[10px] text-slate-400 uppercase tracking-wider">
+                    TOTAL AKHIR TAGIHAN
+                  </p>
+                  <p className="text-xs text-emerald-400 font-medium">
+                    Unit Siap Serah Terima
+                  </p>
+                </div>
+                <p className="text-2xl font-extrabold">
+                  {formatRupiah(totalAkhirTagihan)}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInfoNotice(
+                      `E-Kwitansi untuk SPK ${noSpk} siap diambil di Front Office.`
+                    )
+                  }
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-2 shadow cursor-pointer"
+                >
+                  <Download className="w-4 h-4" /> Unduh E-Kwitansi
+                </button>
+                <a
+                  href="https://maps.google.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-2 text-center"
+                >
+                  <MapPin className="w-4 h-4 text-rose-500" /> Rute Bengkel
+                </a>
+              </div>
+            </div>
+          </section>
         )}
 
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
+        {/* Bantuan WhatsApp */}
+        <section className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           <div className="text-center sm:text-left">
             <h5 className="font-bold text-emerald-900 text-xs sm:text-sm">
               Butuh penjelasan teknis lebih lanjut?
@@ -857,14 +1085,14 @@ function DetailPelacakanContent() {
             </p>
           </div>
           <a
-            href="https://wa.me/6281234567890"
+            href={waHref}
             target="_blank"
             rel="noreferrer"
             className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow transition shrink-0"
           >
             <Phone className="w-4 h-4" /> Hubungi via WhatsApp
           </a>
-        </div>
+        </section>
       </main>
 
       <footer className="bg-white border-t border-slate-200 py-4 px-4 sm:px-6 text-center text-[11px] sm:text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
